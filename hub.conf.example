@@ -46,3 +46,8 @@ show_splash = true
 splash_seconds = 2
 splash_text = legends never die...
 splash_colour = yellow
+
+# Built-in text browser
+browser_key = o
+browser_home = https://html.duckduckgo.com/html/
+search_engine = https://html.duckduckgo.com/html/?q=

@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.0.0";
+const VERSION: &str = "2.2.0";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -83,6 +83,9 @@ struct Config {
     splash_seconds: usize,
     splash_text: String,
     splash_colour: String,
+    browser_key: u8,
+    browser_home: String,
+    search_engine: String,
 }
 
 impl Default for Config {
@@ -124,6 +127,9 @@ impl Default for Config {
             splash_seconds: 2,
             splash_text: "legends never die...".into(),
             splash_colour: "yellow".into(),
+            browser_key: b'o',
+            browser_home: "https://html.duckduckgo.com/html/".into(),
+            search_engine: "https://html.duckduckgo.com/html/?q=".into(),
         }
     }
 }
@@ -210,6 +216,9 @@ fn load_config() -> Config {
             "splash_seconds" => c.splash_seconds = v.parse().unwrap_or(c.splash_seconds).min(30),
             "splash_text" => c.splash_text = v.into(),
             "splash_colour" => c.splash_colour = v.into(),
+            "browser_key" => c.browser_key = v.as_bytes().first().copied().unwrap_or(b'o'),
+            "browser_home" => c.browser_home = v.into(),
+            "search_engine" => c.search_engine = v.into(),
             _ => {}
         }
     }
@@ -265,6 +274,11 @@ show_splash = true
 splash_seconds = 2
 splash_text = legends never die...
 splash_colour = yellow
+
+# Built-in text browser
+browser_key = o
+browser_home = https://html.duckduckgo.com/html/
+search_engine = https://html.duckduckgo.com/html/?q=
 ";
 
 #[derive(Clone)]
@@ -363,10 +377,11 @@ fn load_tools(cfg: &Config) -> Vec<Tool> {
         tool(b'g', '\u{f09b}', "orange", "Git", "lazygit, or log", first_of(&["lazygit", "git"]), git_args, false),
         tool(b'c', '\u{f073}', "red", "Calendar", "this month", "cal", &[], true),
         tool(b'm', '\u{f001}', "green", "Music", "cmus / ncspot", first_of(&["cmus", "ncspot"]), &[], false),
+        tool(cfg.browser_key, '\u{f268}', "cyan", "Browser", "built-in text web", "__browser", &[], false),
     ];
     load_custom(&mut v);
     if cfg.hide_unavailable {
-        v.retain(|t| which(&t.cmd));
+        v.retain(|t| t.cmd.starts_with("__") || which(&t.cmd));
     }
     match cfg.sort_apps.as_str() {
         "name" => v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
@@ -639,6 +654,7 @@ fn borders(style: &str) -> Borders {
 enum Screen {
     Home,
     Store,
+    Browser,
 }
 
 struct State {
@@ -650,6 +666,12 @@ struct State {
     search: Option<String>,
     confirm: Option<String>, // prompt text; action stored separately
     confirm_action: Option<ConfirmAction>,
+    browser_url: String,
+    browser_lines: Vec<String>,
+    browser_links: Vec<(String, String)>,
+    browser_scroll: usize,
+    browser_history: Vec<String>,
+    browser_input: Option<String>,
 }
 
 #[derive(Clone)]
@@ -699,6 +721,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
     let screen_name = match state.screen {
         Screen::Home => "HOME",
         Screen::Store => "STORE",
+        Screen::Browser => "BROWSER",
     };
     let title = format!("{}{}{}{}{}{}", pad, colour_code(&cfg.title_colour), BOLD, UNDERLINE, cfg.title, RESET);
     let mut right = format!("{}{}{}", colour_code(&cfg.accent_colour), screen_name, RESET);
@@ -730,7 +753,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
     lines.push(row(format!("{}{}{}", DIM, truncate(&sub, inner), RESET)));
     lines.push(border_line(b.ml, b.mr));
 
-    let footer_rows = if cfg.show_footer { 2 } else { 1 };
+    let footer_rows = 2; // separator + status/footer row, always reserved
     let body_rows = rows.saturating_sub(lines.len() + footer_rows + 1).max(3);
     let list_w = if cfg.show_details && cols >= 76 {
         (inner * cfg.list_width_percent / 100).max(30)
@@ -852,12 +875,37 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
             right_col.push(String::new());
             right_col.push(format!("{}Catalog: {}{}", DIM, cfg.repo_url, RESET));
         }
+        Screen::Browser => {
+            left.push(format!("{}{}{}{}", colour_code(&cfg.accent_colour), BOLD, truncate(&state.browser_url, list_w), RESET));
+            left.push(String::new());
+            if state.browser_lines.is_empty() {
+                left.push(format!("{}Press {} and type a web address or search.{}", DIM, cfg.browser_key as char, RESET));
+                left.push(format!("{}Example: example.com  or  raspberry pi 5{}", DIM, RESET));
+            }
+            for l in &state.browser_lines {
+                left.push(l.clone());
+            }
+            right_col.push(format!("{}{}Links{}", colour_code(&cfg.accent_colour), BOLD, RESET));
+            right_col.push(format!("{}Press 1-9 to follow{}", DIM, RESET));
+            right_col.push(String::new());
+            for (i, (text, _url)) in state.browser_links.iter().take(9).enumerate() {
+                right_col.push(format!("[{}] {}", i + 1, truncate(text, detail_w.saturating_sub(6))));
+            }
+            if state.browser_links.len() > 9 {
+                right_col.push(format!("{}…and {} more{}", DIM, state.browser_links.len() - 9, RESET));
+            }
+            right_col.push(String::new());
+            right_col.push(format!("{}Text browser: no JS,{}", DIM, RESET));
+            right_col.push(format!("{}no images. O opens{}", DIM, RESET));
+            right_col.push(format!("{}the page in Chrome.{}", DIM, RESET));
+        }
     }
 
     // Scroll the list so the selection stays visible.
     let sel_row = match state.screen {
         Screen::Home => state.sel,
         Screen::Store => state.store_sel + 2,
+        Screen::Browser => state.browser_scroll + 2,
     };
     let start = if sel_row >= body_rows { sel_row + 1 - body_rows } else { 0 };
     for i in 0..body_rows {
@@ -880,6 +928,8 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
     lines.push(border_line(b.ml, b.mr));
     if let Some(prompt) = &state.confirm {
         lines.push(row(format!("{}{}  {}  [y/n]{}", pad, colour_code("yellow"), truncate(prompt, inner.saturating_sub(10)), RESET)));
+    } else if let Some(q) = &state.browser_input {
+        lines.push(row(format!("{}{}Address/search: {}▌{}", pad, colour_code(&cfg.accent_colour), q, RESET)));
     } else if let Some(q) = state.search.as_ref().filter(|q| !q.starts_with('\u{1}')) {
         lines.push(row(format!("{}{}Search: {}▌{}", pad, colour_code(&cfg.accent_colour), q, RESET)));
     } else if !state.status.is_empty() {
@@ -890,9 +940,13 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
                 "↑↓/jk move · Enter open · letter jumps · {} Store · {} update · {} search · ^E apps · ^G config · {} quit",
                 cfg.store_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
             ),
+            Screen::Browser => format!(
+                "↑↓/jk scroll · {} address/search · 1-9 follow link · b back · O open in Chrome · Tab Home · {} quit",
+                cfg.browser_key as char, cfg.quit_key as char
+            ),
             Screen::Store => format!(
-                "←→/hl category · ↑↓/jk move · Enter install · {} refresh catalog · {} search · Tab/{} Home · {} quit",
-                cfg.update_key as char, cfg.search_key as char, cfg.store_key as char, cfg.quit_key as char
+                "←→/hl category · ↑↓/jk move · Enter install/open · d remove from Home · {} refresh · {} search · Tab Home · {} quit",
+                cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
             ),
         };
         lines.push(row(format!("{}{}{}{}", pad, DIM, truncate(&help, inner.saturating_sub(cfg.padding * 2)), RESET)));
@@ -967,6 +1021,231 @@ fn show_splash(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin) {
             Ok(_) => break,
             Err(_) => break,
         }
+    }
+}
+
+
+// ---------- Built-in text browser ----------
+
+fn url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for byte in s.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{:02X}", byte)),
+        }
+    }
+    out
+}
+
+fn resolve_url(base: &str, href: &str) -> String {
+    let href = href.trim();
+    if href.starts_with("http://") || href.starts_with("https://") || href.starts_with("file://") {
+        return href.to_string();
+    }
+    if let Some(rest) = href.strip_prefix("//") {
+        let scheme = base.split("://").next().unwrap_or("https");
+        return format!("{}://{}", scheme, rest);
+    }
+    // DuckDuckGo result links wrap the real URL in uddg=
+    if let Some(pos) = href.find("uddg=") {
+        let enc = &href[pos + 5..];
+        let enc = enc.split('&').next().unwrap_or(enc);
+        let mut decoded = String::new();
+        let bytes = enc.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' && i + 2 < bytes.len() {
+                if let Ok(v) = u8::from_str_radix(&enc[i + 1..i + 3], 16) {
+                    decoded.push(v as char);
+                    i += 3;
+                    continue;
+                }
+            }
+            decoded.push(bytes[i] as char);
+            i += 1;
+        }
+        if decoded.starts_with("http") {
+            return decoded;
+        }
+    }
+    if let Some((scheme_host, _)) = base.split_once("://") {
+        let host = scheme_host;
+        let _ = host;
+    }
+    if href.starts_with('/') {
+        if let Some(idx) = base.find("://") {
+            let rest = &base[idx + 3..];
+            let host = rest.split('/').next().unwrap_or(rest);
+            return format!("{}://{}{}", &base[..idx], host, href);
+        }
+    }
+    // Relative to the current directory.
+    let dir = base.rsplit_once('/').map(|(d, _)| d).unwrap_or(base);
+    format!("{}/{}", dir, href)
+}
+
+fn decode_entities(s: &str) -> String {
+    s.replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&mdash;", "—")
+        .replace("&ndash;", "–")
+        .replace("&hellip;", "…")
+}
+
+fn parse_html(html: &str, base: &str) -> (Vec<String>, Vec<(String, String)>) {
+    // Drop script/style/head blocks.
+    let mut cleaned = String::new();
+    let lower = html.to_lowercase();
+    let mut i = 0;
+    while i < html.len() {
+        let mut skipped = false;
+        for tag in ["<script", "<style", "<head", "<noscript", "<svg"] {
+            if lower[i..].starts_with(tag) {
+                let close = format!("</{}>", &tag[1..]);
+                if let Some(end) = lower[i..].find(&close) {
+                    i += end + close.len();
+                    skipped = true;
+                    break;
+                }
+            }
+        }
+        if skipped {
+            continue;
+        }
+        let ch_len = html[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+        cleaned.push_str(&html[i..i + ch_len]);
+        i += ch_len;
+    }
+
+    // Extract links and mark them [n] in the text.
+    let mut links: Vec<(String, String)> = Vec::new();
+    let mut marked = String::new();
+    let cl = cleaned.to_lowercase();
+    let mut j = 0;
+    while j < cleaned.len() {
+        if cl[j..].starts_with("<a ") || cl[j..].starts_with("<a>") {
+            if let Some(tag_end) = cleaned[j..].find('>') {
+                let tag = &cleaned[j..j + tag_end];
+                let href = tag
+                    .split("href=")
+                    .nth(1)
+                    .map(|rest| {
+                        let rest = rest.trim_start();
+                        if let Some(stripped) = rest.strip_prefix('"') {
+                            stripped.split('"').next().unwrap_or("").to_string()
+                        } else if let Some(stripped) = rest.strip_prefix('\'') {
+                            stripped.split('\'').next().unwrap_or("").to_string()
+                        } else {
+                            rest.split_whitespace().next().unwrap_or("").to_string()
+                        }
+                    })
+                    .unwrap_or_default();
+                if let Some(close) = cl[j..].find("</a>") {
+                    let inner = &cleaned[j + tag_end + 1..j + close];
+                    let text = strip_tags(inner);
+                    let text = decode_entities(text.trim());
+                    if !href.is_empty() && !href.starts_with('#') && !href.starts_with("javascript:") && links.len() < 60 {
+                        links.push((if text.is_empty() { href.clone() } else { text.clone() }, resolve_url(base, &href)));
+                        marked.push_str(&format!("{} [{}] ", text, links.len()));
+                    } else {
+                        marked.push_str(&text);
+                    }
+                    j += close + 4;
+                    continue;
+                }
+            }
+        }
+        let ch_len = cleaned[j..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+        marked.push_str(&cleaned[j..j + ch_len]);
+        j += ch_len;
+    }
+
+    // Block tags become line breaks, then strip the rest.
+    let mut text = marked;
+    for tag in ["</p>", "</div>", "</li>", "</tr>", "</h1>", "</h2>", "</h3>", "</h4>", "<br>", "<br/>", "<br />"] {
+        text = text.replace(tag, "\n");
+        text = text.replace(&tag.to_uppercase(), "\n");
+    }
+    let text = decode_entities(&strip_tags(&text));
+    let mut lines: Vec<String> = Vec::new();
+    for raw in text.lines() {
+        let line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        if line.is_empty() {
+            if lines.last().map(|l: &String| !l.is_empty()).unwrap_or(false) {
+                lines.push(String::new());
+            }
+        } else {
+            // Wrap at ~100 chars; render truncates to the pane anyway.
+            let mut rest = line.as_str();
+            while rest.chars().count() > 100 {
+                let cut = rest.char_indices().nth(100).map(|(i, _)| i).unwrap_or(rest.len());
+                let split = rest[..cut].rfind(' ').unwrap_or(cut);
+                lines.push(rest[..split].to_string());
+                rest = rest[split..].trim_start();
+            }
+            lines.push(rest.to_string());
+        }
+        if lines.len() > 2000 {
+            break;
+        }
+    }
+    while lines.last().map(|l| l.is_empty()).unwrap_or(false) {
+        lines.pop();
+    }
+    (lines, links)
+}
+
+fn strip_tags(html: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                out.push(' ');
+            }
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn fetch_page(cfg: &Config, stdout: &mut io::Stdout, input: &str) -> (String, Vec<String>, Vec<(String, String)>, String) {
+    let input = input.trim();
+    let url = if input.starts_with("http://") || input.starts_with("https://") || input.starts_with("file://") {
+        input.to_string()
+    } else if input.contains('.') && !input.contains(' ') {
+        format!("https://{}", input)
+    } else {
+        format!("{}{}", cfg.search_engine, url_encode(input))
+    };
+    leave_screen(stdout);
+    println!("Loading {} …", url);
+    let output = Command::new("curl")
+        .args(["-L", "-s", "--max-time", "20", "-A", "Mozilla/5.0 (Legend Hub text browser)", &url])
+        .output();
+    enter_screen(stdout);
+    match output {
+        Ok(out) if !out.stdout.is_empty() => {
+            let html = String::from_utf8_lossy(&out.stdout);
+            let (lines, links) = parse_html(&html, &url);
+            if lines.is_empty() {
+                (url, vec!["(page had no readable text — try O to open it in Chrome)".into()], links, String::new())
+            } else {
+                (url, lines, links, String::new())
+            }
+        }
+        Ok(_) => (url, Vec::new(), Vec::new(), "Nothing came back — check the address / connection".into()),
+        Err(e) => (url, Vec::new(), Vec::new(), format!("curl failed: {}", e)),
     }
 }
 
@@ -1146,6 +1425,12 @@ fn main() {
         search: None,
         confirm: None,
         confirm_action: None,
+        browser_url: String::new(),
+        browser_lines: Vec::new(),
+        browser_links: Vec::new(),
+        browser_scroll: 0,
+        browser_history: Vec::new(),
+        browser_input: None,
     };
     let mut stdout = io::stdout();
     let mut stdin = io::stdin();
@@ -1197,6 +1482,46 @@ fn main() {
                 }
             } else {
                 state.status = "Cancelled".into();
+            }
+            draw(&mut stdout, &cfg, &tools, &apps, &state, &time, &date);
+            continue;
+        }
+
+        // Browser address/search typing mode.
+        if state.browser_input.is_some() {
+            match keys {
+                b"\x1b" => state.browser_input = None,
+                b"\x7f" | b"\x08" => {
+                    if let Some(q) = &mut state.browser_input {
+                        q.pop();
+                    }
+                }
+                _ => {
+                    let mut entered = false;
+                    for &byte in keys {
+                        if byte == b'\r' || byte == b'\n' {
+                            entered = true;
+                        } else if byte >= 0x20 && byte < 0x7f {
+                            if let Some(q) = &mut state.browser_input {
+                                q.push(byte as char);
+                            }
+                        }
+                    }
+                    if entered {
+                        let input = state.browser_input.take().unwrap_or_default();
+                        if !input.trim().is_empty() {
+                            if !state.browser_url.is_empty() {
+                                state.browser_history.push(state.browser_url.clone());
+                            }
+                            let (url, lines, links, err) = fetch_page(&cfg, &mut stdout, &input);
+                            state.browser_url = url;
+                            state.browser_lines = lines;
+                            state.browser_links = links;
+                            state.browser_scroll = 0;
+                            state.status = err;
+                        }
+                    }
+                }
             }
             draw(&mut stdout, &cfg, &tools, &apps, &state, &time, &date);
             continue;
@@ -1321,7 +1646,12 @@ fn main() {
                 } else if keys == b"\r" || keys == b"\n" {
                     let visible = filtered_tools(&tools, &effective_search);
                     if let Some(t) = visible.get(state.sel).cloned() {
-                        if which(&t.cmd) {
+                        if t.cmd == "__browser" {
+                            state.screen = Screen::Browser;
+                            if state.browser_lines.is_empty() {
+                                state.browser_input = Some(String::new());
+                            }
+                        } else if which(&t.cmd) {
                             state.status = run_cooked(&mut stdout, &t.cmd, &t.args, t.pause);
                         } else {
                             state.status = format!("{} is not installed — find it in the Store ({})", t.cmd, cfg.store_key as char);
@@ -1330,7 +1660,12 @@ fn main() {
                 } else if n == 1 {
                     if let Some(i) = tools.iter().position(|t| t.key == keys[0]) {
                         let t = tools[i].clone();
-                        if which(&t.cmd) {
+                        if t.cmd == "__browser" {
+                            state.screen = Screen::Browser;
+                            if state.browser_lines.is_empty() {
+                                state.browser_input = Some(String::new());
+                            }
+                        } else if which(&t.cmd) {
                             state.status = run_cooked(&mut stdout, &t.cmd, &t.args, t.pause);
                         } else {
                             state.status = format!("{} is not installed — find it in the Store ({})", t.cmd, cfg.store_key as char);
@@ -1377,10 +1712,32 @@ fn main() {
                     state.status = edit_file(&cfg, &mut stdout, &hub_conf_path(), DEFAULT_HUB_CONF);
                     cfg = load_config();
                     tools = load_tools(&cfg);
+                } else if keys == b"d" {
+                    if let Some(app) = visible.get(state.store_sel).map(|a| (*a).clone()) {
+                        let path = apps_conf_path();
+                        let existing = fs::read_to_string(&path).unwrap_or_default();
+                        let kept: Vec<&str> = existing
+                            .lines()
+                            .filter(|l| {
+                                let parts: Vec<&str> = l.split('|').map(|s| s.trim()).collect();
+                                !(parts.len() >= 2 && parts[0] == (app.key as char).to_string() && parts[1] == app.name)
+                            })
+                            .collect();
+                        if kept.len() != existing.lines().count() {
+                            let _ = fs::write(&path, kept.join("\n") + "\n");
+                            tools = load_tools(&cfg);
+                            state.status = format!("{} removed from Home (package kept)", app.name);
+                        } else {
+                            state.status = format!("{} is not on Home", app.name);
+                        }
+                    }
                 } else if keys == b"\r" || keys == b"\n" {
                     if let Some(app) = visible.get(state.store_sel).map(|a| (*a).clone()) {
                         if app.installed() {
-                            state.status = format!("{} is already installed ✓ press {} on Home", app.name, app.key as char);
+                            let mut parts = app.run.split_whitespace();
+                            let cmd = parts.next().unwrap_or("").to_string();
+                            let args: Vec<String> = parts.map(|a| a.to_string()).collect();
+                            state.status = run_cooked(&mut stdout, &cmd, &args, app.pause);
                         } else if cfg.confirm_install {
                             state.confirm = Some(format!("Install {}?  $ {}", app.name, app.install));
                             state.confirm_action = Some(ConfirmAction::Install(app));
@@ -1388,6 +1745,69 @@ fn main() {
                             state.status = install_app(&cfg, &mut stdout, &app);
                             tools = load_tools(&cfg);
                         }
+                    }
+                }
+            }
+            Screen::Browser => {
+                if keys == b"\x1b[A" || keys == b"k" {
+                    state.browser_scroll = state.browser_scroll.saturating_sub(1);
+                } else if keys == b"\x1b[B" || keys == b"j" {
+                    state.browser_scroll = (state.browser_scroll + 1).min(state.browser_lines.len().saturating_sub(1));
+                } else if keys == b"\x1b[5~" {
+                    state.browser_scroll = state.browser_scroll.saturating_sub(15);
+                } else if keys == b"\x1b[6~" || keys == b" " {
+                    state.browser_scroll = (state.browser_scroll + 15).min(state.browser_lines.len().saturating_sub(1));
+                } else if keys == b"g" {
+                    state.browser_scroll = 0;
+                } else if keys == b"G" {
+                    state.browser_scroll = state.browser_lines.len().saturating_sub(1);
+                } else if keys == [cfg.quit_key] || keys == b"\x03" {
+                    break;
+                } else if keys == b"\t" || keys == b"\x1b" {
+                    state.screen = Screen::Home;
+                } else if keys == [cfg.browser_key] {
+                    state.browser_input = Some(String::new());
+                } else if keys == b"O" {
+                    // Open current page in the real browser (ChromeOS Chrome via xdg-open).
+                    if !state.browser_url.is_empty() {
+                        let opener = first_of(&["garcon-url-handler", "xdg-open"]);
+                        state.status = run_cooked(&mut stdout, opener, &[state.browser_url.clone()], false);
+                        if state.status.is_empty() {
+                            state.status = "Opened in Chrome ✓".into();
+                        }
+                    }
+                } else if keys == b"b" || keys == b"\x1b[D" {
+                    if let Some(prev) = state.browser_history.pop() {
+                        let (url, lines, links, err) = fetch_page(&cfg, &mut stdout, &prev);
+                        state.browser_url = url;
+                        state.browser_lines = lines;
+                        state.browser_links = links;
+                        state.browser_scroll = 0;
+                        state.status = err;
+                    } else {
+                        state.status = "No page to go back to".into();
+                    }
+                } else if keys == b"r" {
+                    if !state.browser_url.is_empty() {
+                        let current = state.browser_url.clone();
+                        let (url, lines, links, err) = fetch_page(&cfg, &mut stdout, &current);
+                        state.browser_url = url;
+                        state.browser_lines = lines;
+                        state.browser_links = links;
+                        state.status = err;
+                    }
+                } else if n == 1 && (b'1'..=b'9').contains(&keys[0]) {
+                    let idx = (keys[0] - b'1') as usize;
+                    if let Some((_text, url)) = state.browser_links.get(idx).cloned() {
+                        if !state.browser_url.is_empty() {
+                            state.browser_history.push(state.browser_url.clone());
+                        }
+                        let (url, lines, links, err) = fetch_page(&cfg, &mut stdout, &url);
+                        state.browser_url = url;
+                        state.browser_lines = lines;
+                        state.browser_links = links;
+                        state.browser_scroll = 0;
+                        state.status = err;
                     }
                 }
             }

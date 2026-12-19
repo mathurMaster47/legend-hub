@@ -25,11 +25,12 @@ If `rustc` is not found: `source ~/.cargo/env`, or install Rust with
 
 - `↑`/`↓` or `j`/`k` move · `Enter` open · letter keys jump straight to an app
 - `t` or `Tab` — Store / back Home
-- In the Store: `←`/`→` or `h`/`l` change category, `Enter` installs
+- In the Store: `←`/`→` or `h`/`l` change category, `Enter` installs (or opens it if installed), `d` removes it from Home
 - `u` — update catalog from this repo; if a new hub version is here, it
   offers to build and restart into it (the `channel` in config picks the
   branch, a bit like Debian trixie vs stable)
 - `/` search · `Esc` clears the filter
+- `o` — built-in text browser: type an address or search, `1`-`9` follow links, `b` back, `O` opens the page in Chrome
 - `Ctrl+E` — add your own apps (`~/.config/legend-hub/apps.conf`)
 - `Ctrl+G` — configure everything (`~/.config/legend-hub/hub.conf`)
 - `q` quit
