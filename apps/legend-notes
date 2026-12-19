@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Legend Notes: quick notes made for Legend Hub. Stored in ~/.legend-notes.txt"""
+import os, sys
+PATH = os.path.expanduser("~/.legend-notes.txt")
+
+def main():
+    notes = []
+    if os.path.exists(PATH):
+        notes = [l.rstrip("\n") for l in open(PATH) if l.strip()]
+    while True:
+        print("\n  LEGEND NOTES")
+        for i, n in enumerate(notes, 1):
+            print(f"  {i}. {n}")
+        if not notes:
+            print("  (nothing yet)")
+        print("\n  type a note to add · d<number> deletes · q quits")
+        cmd = input("  > ").strip()
+        if cmd == "q":
+            break
+        if cmd.startswith("d") and cmd[1:].isdigit():
+            idx = int(cmd[1:]) - 1
+            if 0 <= idx < len(notes):
+                notes.pop(idx)
+        elif cmd:
+            notes.append(cmd)
+        with open(PATH, "w") as f:
+            f.write("\n".join(notes) + ("\n" if notes else ""))
+
+if __name__ == "__main__":
+    main()

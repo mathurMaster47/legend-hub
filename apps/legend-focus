@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""Legend Focus: a tiny pomodoro timer made for Legend Hub. q quits."""
+import sys, time
+
+def main():
+    mins = 25
+    if len(sys.argv) > 1:
+        try: mins = max(1, int(sys.argv[1]))
+        except ValueError: pass
+    else:
+        raw = input("Focus minutes [25]: ").strip()
+        if raw.isdigit(): mins = max(1, int(raw))
+    total = mins * 60
+    start = time.time()
+    try:
+        while True:
+            left = total - int(time.time() - start)
+            if left <= 0: break
+            bar_w = 40
+            filled = bar_w * (total - left) // total
+            print(f"\r  FOCUS  {left//60:02d}:{left%60:02d}  [{'#'*filled}{'.'*(bar_w-filled)}]  ctrl+c stops ", end="", flush=True)
+            time.sleep(0.25)
+        print("\n\n  Done. Legend. Take a break.\n")
+        input("  Press Enter to go back to the hub...")
+    except KeyboardInterrupt:
+        print("\n  Stopped early. Still counts.")
+
+if __name__ == "__main__":
+    main()
