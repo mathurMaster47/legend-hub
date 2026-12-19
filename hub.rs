@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.10.1";
+const VERSION: &str = "2.10.2";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -2118,11 +2118,14 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
         let game_w = cols.saturating_sub(6).max(20) as i32;
         let game_h = rows.saturating_sub(11).max(5) as i32;
         player_x = player_x.clamp(0, game_w - 5);
-        if tick % 4 == 0 {
+        if tick % 3 == 0 {
             stars.push(((next_rand() % game_w as u64) as i32, 0));
         }
-        if tick % 2 == 0 {
-            for star in stars.iter_mut() {
+        // Stars fall every tick (twice as fast as before), and get a
+        // little faster still as your score climbs.
+        for star in stars.iter_mut() {
+            star.1 += 1;
+            if score >= 10 && tick % 2 == 0 {
                 star.1 += 1;
             }
         }
