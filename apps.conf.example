@@ -1,0 +1,3 @@
+# Legend Hub extra apps, one per line (Ctrl+E inside the hub edits the real one)
+# key | name | description | command | icon-hex | colour | pause
+# x | Python | repl | python3 | e73c | blue | false

@@ -1,0 +1,48 @@
+# Legend Hub config — everything is configurable. Ctrl+G opens this file.
+# Changes apply when you save and exit the editor.
+
+title = LEGEND HUB
+repo_url = https://github.com/mathurMaster47/legend-hub.git
+channel = main
+
+# Hide apps that are not installed (like Music) instead of greying them out
+hide_unavailable = true
+
+show_clock = true
+clock_seconds = true
+show_date = true
+show_weather = true
+show_path = true
+show_sys = true
+show_footer = true
+show_icons = true
+show_descriptions = true
+show_details = true
+
+# Layout: padding is spaces inside the border, list width is a percent
+padding = 1
+list_width_percent = 55
+border_style = rounded
+border_colour = blue
+title_colour = yellow
+accent_colour = cyan
+selected_colour = blue
+sort_apps = config
+
+confirm_install = true
+update_on_start = false
+update_store_on_open = true
+editor =
+weather_cache = /tmp/weather-bar.txt
+binary_path = ~/hub
+
+quit_key = q
+store_key = t
+update_key = u
+search_key = /
+
+# Splash screen on startup (0 seconds = wait for a keypress)
+show_splash = true
+splash_seconds = 2
+splash_text = legends never die...
+splash_colour = yellow

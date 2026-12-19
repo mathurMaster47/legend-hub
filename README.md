@@ -1,0 +1,66 @@
+# Legend Hub
+
+A fullscreen, fast terminal launcher and app store in one Rust file.
+Zero dependencies — no crates to download.
+
+## Run it
+
+```bash
+~/hub
+```
+
+## First build
+
+```bash
+git clone https://github.com/mathurMaster47/legend-hub.git ~/legend-hub
+cd ~/legend-hub
+rustc -O -C strip=symbols hub.rs -o ~/hub
+~/hub
+```
+
+If `rustc` is not found: `source ~/.cargo/env`, or install Rust with
+`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal`.
+
+## Keys
+
+- `↑`/`↓` or `j`/`k` move · `Enter` open · letter keys jump straight to an app
+- `t` or `Tab` — Store / back Home
+- In the Store: `←`/`→` or `h`/`l` change category, `Enter` installs
+- `u` — update catalog from this repo; if a new hub version is here, it
+  offers to build and restart into it (the `channel` in config picks the
+  branch, a bit like Debian trixie vs stable)
+- `/` search · `Esc` clears the filter
+- `Ctrl+E` — add your own apps (`~/.config/legend-hub/apps.conf`)
+- `Ctrl+G` — configure everything (`~/.config/legend-hub/hub.conf`)
+- `q` quit
+
+Apps that are not installed are hidden by default
+(`hide_unavailable = true`), so no greyed-out Music entry.
+
+## The Store and this repo
+
+`catalog.conf` in this repo **is** the store. Add one line and push:
+
+```
+category | key | name | description | run command | install command | icon-hex | colour | pause
+Games | 1 | nsnake | snake in the terminal | nsnake | sudo apt install -y nsnake | f11b | green | false
+```
+
+Every hub clones/pulls this repo into `~/.local/share/legend-hub/repo`,
+shows the new app under its category, and on install it shows the install
+command, asks for confirmation, runs it, and adds the app to Home.
+Only install commands from repos you trust — the hub always shows the
+command before running it.
+
+## Updates
+
+Bump `VERSION`, push a new `hub.rs`, and hubs pressing `u` will offer to
+build and restart into the new version. Catalog-only changes need no
+version bump.
+
+## Config
+
+Everything is in `hub.conf` — splash screen (on/off, seconds, text, colour), title, colours, border style, padding, list
+width, what to show/hide, key bindings, repo URL and channel, editor,
+weather cache, binary path. See `hub.conf.example`. Changes apply as soon
+as you save and exit the editor inside the hub.
