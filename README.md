@@ -74,3 +74,21 @@ as you save and exit the editor inside the hub.
 In the Store, `r` updates an installed app in place (configurable as `app_update_key`), `d` removes an app from Home (package kept) and `x` uninstalls it — for made-for-Legend-Hub apps that removes their script — quietly behind the progress bar and mini-game.
 
 No Nerd Font? Set `icon_mode = ascii` in hub.conf (or press Ctrl+N in the hub to cycle nerd / ascii / none) and the whole hub uses plain ASCII, so it works in the ChromeOS Terminal too.
+
+
+## Every OS
+
+Legend Hub runs on **Debian/Ubuntu, Fedora, Arch, openSUSE, Alpine, macOS
+and Windows** (normal Command Prompt/PowerShell, no WSL needed). The Store
+catalog is written once; install commands are translated automatically to
+apt, dnf, pacman, zypper, apk, Homebrew or winget, including package names
+that differ between systems.
+
+- Linux/macOS: `./install.sh` then `~/hub`
+- Windows: `powershell -ExecutionPolicy Bypass -File install.ps1` then
+  `%USERPROFILE%\hub.exe`
+- Prebuilt binaries for all three are built by GitHub Actions on every push
+  (see the Actions tab artifacts).
+
+Some catalog apps are Linux-only by nature (e.g. hollywood, cava); on
+Windows/macOS those installs will simply fail and the hub will say so.

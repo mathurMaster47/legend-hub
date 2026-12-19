@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.11.0";
+const VERSION: &str = "3.0.0";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -229,9 +229,17 @@ impl Default for Config {
 }
 
 fn home() -> PathBuf {
-    env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 fn config_dir() -> PathBuf {
+    if cfg!(windows) {
+        if let Some(appdata) = env::var_os("APPDATA") {
+            return PathBuf::from(appdata).join("legend-hub");
+        }
+    }
     home().join(".config/legend-hub")
 }
 fn hub_conf_path() -> PathBuf {
@@ -241,7 +249,126 @@ fn apps_conf_path() -> PathBuf {
     config_dir().join("apps.conf")
 }
 fn cache_dir() -> PathBuf {
+    if cfg!(windows) {
+        if let Some(local) = env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(local).join("legend-hub");
+        }
+    }
     home().join(".local/share/legend-hub")
+}
+
+/// Which package manager this machine uses. Catalog install commands are
+/// written for Debian apt; they are translated at install time so the same
+/// catalog works on Fedora, Arch, openSUSE, Alpine, macOS and Windows.
+fn package_manager() -> &'static str {
+    if cfg!(windows) {
+        if which("winget") { return "winget"; }
+        if which("choco") { return "choco"; }
+        if which("scoop") { return "scoop"; }
+        return "winget";
+    }
+    if cfg!(target_os = "macos") {
+        return "brew";
+    }
+    for pm in ["apt", "dnf", "pacman", "zypper", "apk", "brew"] {
+        if which(pm) {
+            return pm;
+        }
+    }
+    "apt"
+}
+
+/// Package names that differ between distros / macOS / Windows.
+fn map_package(pkg: &str, pm: &str) -> String {
+    let mapped = match (pkg, pm) {
+        ("fd-find", "winget") => "sharkdp.fd",
+        ("fd-find", _) => "fd",
+        ("emacs-nox", _) => "emacs",
+        ("python3", "brew") => "python",
+        ("python3", "winget") => "Python.Python.3.12",
+        ("nodejs", "brew") => "node",
+        ("nodejs", "winget") => "OpenJS.NodeJS",
+        ("golang", _) => "go",
+        ("p7zip-full", "brew") => "p7zip",
+        ("p7zip-full", "winget") => "7zip.7zip",
+        ("bind9-dnsutils", "dnf") => "bind-utils",
+        ("bind9-dnsutils", _) => "dnsutils",
+        ("mtr-tiny", _) => "mtr",
+        ("netcat-openbsd", _) => "netcat",
+        ("openssh-client", _) => "openssh",
+        ("fortune-mod", _) => "fortune",
+        ("nethack-console", _) => "nethack",
+        ("r-base", "brew") => "r",
+        ("neovim", "winget") => "Neovim.Neovim",
+        ("vim", "winget") => "vim.vim",
+        ("git", "winget") => "Git.Git",
+        ("ffmpeg", "winget") => "Gyan.FFmpeg",
+        ("yt-dlp", "winget") => "yt-dlp.yt-dlp",
+        ("ripgrep", "winget") => "BurntSushi.ripgrep.MSVC",
+        ("jq", "winget") => "jqlang.jq",
+        ("gh", "winget") => "GitHub.cli",
+        ("curl", "winget") => "cURL.cURL",
+        ("wget", "winget") => "JernejSimoncic.Wget",
+        ("pandoc", "winget") => "JohnMacFarlane.Pandoc",
+        ("bat", "winget") => "sharkdp.bat",
+        _ => pkg,
+    };
+    mapped.to_string()
+}
+
+/// Translate a catalog install/uninstall command to this machine.
+/// Debian form: `sudo apt install -y pkg` / `sudo apt remove -y pkg`.
+/// Our own apps (curl a script) become a PowerShell download on Windows.
+fn translate_command(command: &str) -> String {
+    let pm = package_manager();
+    if pm == "apt" {
+        return command.to_string();
+    }
+    let mut out = command.to_string();
+    for verb in ["install", "remove"] {
+        let needle = format!("sudo apt {} -y ", verb);
+        while let Some(pos) = out.find(&needle) {
+            let rest = &out[pos + needle.len()..];
+            let pkg: String = rest.chars().take_while(|c| !c.is_whitespace() && *c != '&').collect();
+            let mapped = map_package(&pkg, pm);
+            let replacement = match (pm, verb) {
+                ("dnf", "install") => format!("sudo dnf install -y {}", mapped),
+                ("dnf", _) => format!("sudo dnf remove -y {}", mapped),
+                ("pacman", "install") => format!("sudo pacman -S --noconfirm {}", mapped),
+                ("pacman", _) => format!("sudo pacman -R --noconfirm {}", mapped),
+                ("zypper", "install") => format!("sudo zypper install -y {}", mapped),
+                ("zypper", _) => format!("sudo zypper remove -y {}", mapped),
+                ("apk", "install") => format!("sudo apk add {}", mapped),
+                ("apk", _) => format!("sudo apk del {}", mapped),
+                ("brew", "install") => format!("brew install {}", mapped),
+                ("brew", _) => format!("brew uninstall {}", mapped),
+                ("winget", "install") => format!("winget install --accept-source-agreements --accept-package-agreements -e --id {}", mapped),
+                ("winget", _) => format!("winget uninstall -e --id {}", mapped),
+                ("choco", "install") => format!("choco install -y {}", mapped),
+                ("choco", _) => format!("choco uninstall -y {}", mapped),
+                ("scoop", "install") => format!("scoop install {}", mapped),
+                ("scoop", _) => format!("scoop uninstall {}", mapped),
+                _ => format!("sudo apt {} -y {}", verb, pkg),
+            };
+            out = format!("{}{}{}", &out[..pos], replacement, &rest[pkg.len()..]);
+        }
+    }
+    if cfg!(windows) {
+        // mkdir -p ~/.local/bin && curl ... -o ~/.local/bin/app && chmod +x ...
+        // becomes a PowerShell download of the same script.
+        if out.contains("curl -fsSL") && out.contains(".local/bin/") {
+            if let Some(url_start) = out.find("https://") {
+                let url: String = out[url_start..].chars().take_while(|c| !c.is_whitespace()).collect();
+                let name = url.rsplit('/').next().unwrap_or("app").to_string();
+                return format!(
+                    "powershell -NoProfile -Command \"New-Item -ItemType Directory -Force $HOME/.local/bin | Out-Null; Invoke-WebRequest {} -OutFile $HOME/.local/bin/{}.py\"",
+                    url, name
+                );
+            }
+        }
+        out = out.replace("rm -f ", "del /f /q ");
+    }
+    out
 }
 fn repo_dir() -> PathBuf {
     cache_dir().join("repo")
@@ -629,7 +756,7 @@ fn load_tools(cfg: &Config) -> Vec<Tool> {
         tool(b'r', '\u{f07b}', "yellow", "Ranger", "files", "ranger", &[], false),
         tool(b'a', '\u{f0e0}', "cyan", "Aerc", "mail", "aerc", &[], false),
         tool(b'n', '\u{f044}', "green", "Nano", "editor", "nano", &[], false),
-        tool(b's', '\u{f120}', "white", "Shell", "bash, exit returns here", "bash", &["-i"], false),
+        tool(b's', '\u{f120}', "white", "Shell", "shell, exit returns here", if cfg!(windows) { "cmd" } else { "bash" }, if cfg!(windows) { &[] as &[&str] } else { &["-i"] }, false),
         tool(b'b', '\u{f201}', "magenta", "System", "btop / htop / top", first_of(&["btop", "htop", "top"]), &[], false),
         tool(b'g', '\u{f09b}', "orange", "Git", "lazygit, or log", first_of(&["lazygit", "git"]), git_args, false),
         tool(b'c', '\u{f073}', "red", "Calendar", "this month", "cal", &[], true),
@@ -739,11 +866,23 @@ fn categories(apps: &[StoreApp]) -> Vec<String> {
 // ---------- Terminal helpers ----------
 
 fn stty(args: &[&str]) {
-    let _ = Command::new("stty").arg("-F").arg("/dev/tty").args(args).status();
+    if cfg!(windows) {
+        return; // Windows console: raw mode is handled by the terminal host
+    }
+    let flag = if cfg!(target_os = "macos") { "-f" } else { "-F" };
+    let _ = Command::new("stty").arg(flag).arg("/dev/tty").args(args).status();
 }
 
 fn term_size() -> (usize, usize) {
-    if let Ok(out) = Command::new("stty").arg("-F").arg("/dev/tty").arg("size").output() {
+    if let (Ok(c), Ok(r)) = (env::var("COLUMNS"), env::var("LINES")) {
+        if let (Ok(cols), Ok(rows)) = (c.parse::<usize>(), r.parse::<usize>()) {
+            if rows > 5 && cols > 30 {
+                return (rows, cols);
+            }
+        }
+    }
+    let flag = if cfg!(target_os = "macos") { "-f" } else { "-F" };
+    if let Ok(out) = Command::new("stty").arg(flag).arg("/dev/tty").arg("size").output() {
         let s = String::from_utf8_lossy(&out.stdout);
         let mut it = s.split_whitespace();
         if let (Some(r), Some(c)) = (it.next(), it.next()) {
@@ -758,6 +897,19 @@ fn term_size() -> (usize, usize) {
 }
 
 fn clock(cfg: &Config) -> (String, String) {
+    if cfg!(windows) {
+        let fmt = if cfg.clock_seconds { "HH:mm:ss|ddd dd MMM yyyy" } else { "HH:mm|ddd dd MMM yyyy" };
+        if let Ok(out) = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &format!("Get-Date -Format '{}'", fmt)])
+            .output()
+        {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if let Some((t, d)) = s.split_once('|') {
+                return (t.into(), d.into());
+            }
+        }
+        return ("--:--".into(), String::new());
+    }
     let fmt = if cfg.clock_seconds { "+%H:%M:%S|%a %d %b %Y" } else { "+%H:%M|%a %d %b %Y" };
     if let Ok(out) = Command::new("date").arg(fmt).output() {
         let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -2072,13 +2224,17 @@ fn add_to_home(cfg: &Config, app: &StoreApp) -> bool {
     let line = format!(
         "{} | {} | {} | {} | {:x} | {} | {}{}",
         home_key as char, app.name, app.desc, app.run, app.icon as u32,
-        app.colour, app.pause, if app.badge { " | legend" } else { "" }
+        app.colour, app.pause,
+        if app.badge { " | legend".to_string() } else if !app.author.is_empty() { format!(" | community:{}", app.author) } else { String::new() }
     );
     let _ = fs::write(&path, format!("{}{}\n", existing, line));
     true
 }
 
 fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &StoreApp, job_command: &str, verb: &str) -> String {
+    // Translate the Debian catalog command to this machine's package manager.
+    let translated = translate_command(job_command);
+    let job_command = translated.as_str();
     // Sudo password, asked inside the hub with masking, only if needed.
     let mut password: Option<String> = None;
     if job_command.contains("sudo") {
@@ -2108,8 +2264,15 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
         Ok(f) => f,
         Err(e) => return format!("could not create install log: {}", e),
     };
-    let mut cmd = Command::new("bash");
-    cmd.args(["-lc", &command]);
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args(["/C", &command]);
+        c
+    } else {
+        let mut c = Command::new("bash");
+        c.args(["-lc", &command]);
+        c
+    };
     // Own process group, so cancelling kills apt and everything it spawned.
     #[cfg(unix)]
     {
@@ -2171,7 +2334,11 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
                     // Esc / Ctrl+C stops the install.
                     cancelled = true;
                     let pid = child.id();
-                    let _ = Command::new("kill").args(["-TERM", &format!("-{}", pid)]).status();
+                    if cfg!(windows) {
+                        let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
+                    } else {
+                        let _ = Command::new("kill").args(["-TERM", &format!("-{}", pid)]).status();
+                    }
                     let _ = child.kill();
                 } else if keys == b"\x1b[D" || keys == b"a" || keys == b"h" {
                     player_x -= 3;
