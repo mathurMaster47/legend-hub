@@ -70,3 +70,5 @@ Everything is in `hub.conf` — splash screen (on/off, seconds, text, colour), t
 width, what to show/hide, key bindings, repo URL and channel, editor,
 weather cache, binary path. See `hub.conf.example`. Changes apply as soon
 as you save and exit the editor inside the hub.
+
+In the Store, `d` removes an app from Home (package kept) and `x` uninstalls the package itself, quietly behind the progress bar and mini-game.

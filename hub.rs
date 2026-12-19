@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.5.0";
+const VERSION: &str = "2.6.0";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -871,6 +871,7 @@ struct State {
 #[derive(Clone)]
 enum ConfirmAction {
     Install(StoreApp),
+    Uninstall(StoreApp),
     SelfUpdate,
 }
 
@@ -1257,7 +1258,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
                 cfg.browser_key as char, cfg.browser_external_key as char, cfg.quit_key as char
             ),
             Screen::Store => format!(
-                "←→/hl category · ↑↓/jk move · Enter install/open · d remove from Home · {} refresh · {} search · Tab Home · {} quit",
+                "←→/hl category · ↑↓/jk move · Enter install/open · d remove from Home · x uninstall · {} refresh · {} search · Tab Home · {} quit",
                 cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
             ),
         };
@@ -1821,7 +1822,7 @@ fn prompt_password(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin,
         let body = rows.saturating_sub(2);
         for i in 0..body {
             let content = match i {
-                x if x == body / 2 - 2 => format!("  Installing {} needs your password", app_name),
+                x if x == body / 2 - 2 => format!("  {} needs your password", app_name),
                 x if x == body / 2 => format!("  Password: {}", "*".repeat(password.len())),
                 x if x == body / 2 + 2 => format!("  {}Enter confirms · Esc cancels · it is only given to sudo{}", DIM, RESET),
                 _ => String::new(),
@@ -1855,21 +1856,49 @@ fn prompt_password(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin,
 /// Install with NO CLI shown: progress bar + a mini catch-the-stars game.
 /// Output goes to a log file; the Shell app is there if they want to DIY.
 fn install_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &StoreApp) -> String {
+    job_app(cfg, stdout, stdin, app, &app.install.clone(), "Installing")
+}
+
+fn uninstall_command(app: &StoreApp) -> Option<String> {
+    if app.name == "Browsh" {
+        return Some("sudo apt remove -y browsh".into());
+    }
+    // Derive from "sudo apt install -y pkg1 pkg2": remove the same packages.
+    let mut packages: Vec<&str> = Vec::new();
+    let mut words = app.install.split_whitespace().peekable();
+    while let Some(w) = words.next() {
+        if w == "install" {
+            for pkg in words.by_ref() {
+                if pkg == "&&" || pkg == ";" { break; }
+                if pkg.starts_with('-') || pkg.ends_with(".deb") || pkg.contains('/') { continue; }
+                packages.push(pkg);
+            }
+            break;
+        }
+    }
+    if packages.is_empty() {
+        None
+    } else {
+        Some(format!("sudo apt remove -y {}", packages.join(" ")))
+    }
+}
+
+fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &StoreApp, job_command: &str, verb: &str) -> String {
     // Sudo password, asked inside the hub with masking, only if needed.
     let mut password: Option<String> = None;
-    if app.install.contains("sudo") {
+    if job_command.contains("sudo") {
         let ok = Command::new("sudo").args(["-n", "true"]).output().map(|o| o.status.success()).unwrap_or(false);
         if !ok {
             match prompt_password(cfg, stdout, stdin, &app.name) {
                 Some(pw) => password = Some(pw),
-                None => return "Install cancelled".into(),
+                None => return format!("{} cancelled", verb),
             }
         }
     }
     let command = if password.is_some() {
-        app.install.replace("sudo ", "sudo -S -p '' ")
+        job_command.replace("sudo ", "sudo -S -p '' ")
     } else {
-        app.install.clone()
+        job_command.to_string()
     };
     let _ = fs::create_dir_all(cache_dir());
     let log_path = cache_dir().join("install.log");
@@ -1980,8 +2009,8 @@ fn install_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app
         lines.push(format!("{}{}{}{}{}", bc, b.tl, b.h.repeat(inner), b.tr, RESET));
         let row = |content: String| format!("{}{}{}{}{}{}", bc, b.v, RESET, pad_to(content, inner), bc, b.v.to_string() + RESET);
         lines.push(row(format!(
-            "  {}{}{}Installing {}{}   {}{}s{}",
-            colour_code(&cfg.title_colour), BOLD, UNDERLINE, app.name, RESET, DIM, elapsed, RESET
+            "  {}{}{}{} {}{}   {}{}s{}",
+            colour_code(&cfg.title_colour), BOLD, UNDERLINE, verb, app.name, RESET, DIM, elapsed, RESET
         )));
         lines.push(row(format!("  {} {}{}  {}", bar, RESET, pct_text, stage)));
         lines.push(row(format!(
@@ -2017,7 +2046,16 @@ fn install_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app
     }
     stty(&["raw", "-echo", "min", "0", "time", "10"]); // back to 1s ticks
 
-    if status.success() {
+    if status.success() && verb == "Uninstalling" {
+        let path = apps_conf_path();
+        let existing = fs::read_to_string(&path).unwrap_or_default();
+        let kept: Vec<&str> = existing.lines().filter(|l| {
+            let parts: Vec<&str> = l.split('|').map(|s| s.trim()).collect();
+            !(parts.len() >= 2 && parts[0] == (app.key as char).to_string() && parts[1] == app.name)
+        }).collect();
+        let _ = fs::write(&path, kept.join("\n") + "\n");
+        format!("{} uninstalled ✓ package and Home entry removed · mini-game score {}", app.name, score)
+    } else if status.success() {
         let path = apps_conf_path();
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
@@ -2043,8 +2081,9 @@ fn install_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app
         }
     } else {
         format!(
-            "{} install failed — open Shell (s) if you want to run it yourself · log: {}",
+            "{} {} failed — open Shell (s) if you want to run it yourself · log: {}",
             app.name,
+            verb.to_lowercase(),
             log_path.display()
         )
     }
@@ -2118,6 +2157,15 @@ fn main() {
                     Some(ConfirmAction::Install(app)) => {
                         state.status = install_app(&cfg, &mut stdout, &mut stdin, &app);
                         tools = load_tools(&cfg);
+                    }
+                    Some(ConfirmAction::Uninstall(app)) => {
+                        match uninstall_command(&app) {
+                            Some(cmd) => {
+                                state.status = job_app(&cfg, &mut stdout, &mut stdin, &app, &cmd, "Uninstalling");
+                                tools = load_tools(&cfg);
+                            }
+                            None => state.status = format!("No automatic uninstall for {} — press d to remove from Home, or use Shell", app.name),
+                        }
                     }
                     Some(ConfirmAction::SelfUpdate) => {
                         state.status = self_update(&cfg, &mut stdout, &mut stdin);
@@ -2471,6 +2519,17 @@ fn main() {
                     state.status = edit_file(&cfg, &mut stdout, &hub_conf_path(), DEFAULT_HUB_CONF);
                     cfg = load_config();
                     tools = load_tools(&cfg);
+                } else if keys == b"x" {
+                    if let Some(app) = visible.get(state.store_sel).map(|a| (*a).clone()) {
+                        if !app.installed() {
+                            state.status = format!("{} is not installed", app.name);
+                        } else if uninstall_command(&app).is_none() {
+                            state.status = format!("No automatic uninstall for {} — press d to remove from Home, or use Shell", app.name);
+                        } else {
+                            state.confirm = Some(format!("Uninstall {}? The package and its Home entry will be removed.", app.name));
+                            state.confirm_action = Some(ConfirmAction::Uninstall(app));
+                        }
+                    }
                 } else if keys == b"d" {
                     if let Some(app) = visible.get(state.store_sel).map(|a| (*a).clone()) {
                         let path = apps_conf_path();
