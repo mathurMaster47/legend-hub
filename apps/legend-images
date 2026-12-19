@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Legend Images: image viewer made for Legend Hub, powered by chafa.
-Real images rendered in the terminal with coloured blocks — like Browsh, for pictures.
+"""Legend Images: fullscreen image viewer made for Legend Hub, powered by chafa.
+Arrow keys / j k move, Enter views, n/p next/previous, o open path/URL, q quits.
 """
-import os, shutil, subprocess, sys
+import os, shutil, subprocess, sys, termios, tty
 
 EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ppm", ".pgm"}
 
@@ -14,8 +14,7 @@ def find_images():
         if not os.path.isdir(root):
             continue
         for dirpath, dirs, files in os.walk(root):
-            depth = dirpath[len(root):].count(os.sep)
-            if depth > 2:
+            if dirpath[len(root):].count(os.sep) > 2:
                 dirs[:] = []
                 continue
             dirs[:] = [d for d in dirs if not d.startswith(".")]
@@ -29,52 +28,109 @@ def find_images():
                 return out
     return out
 
+class Raw:
+    def __enter__(self):
+        self.fd = sys.stdin.fileno()
+        self.old = termios.tcgetattr(self.fd)
+        tty.setraw(self.fd)
+        sys.stdout.write("\x1b[?1049h\x1b[?25l")
+        return self
+    def __exit__(self, *a):
+        sys.stdout.write("\x1b[?25h\x1b[?1049l")
+        termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old)
+    def key(self):
+        ch = os.read(self.fd, 1).decode(errors="ignore")
+        if ch == "\x1b":
+            seq = os.read(self.fd, 2).decode(errors="ignore")
+            return {"[A": "up", "[B": "down", "[C": "right", "[D": "left"}.get(seq, "esc")
+        return {"\r": "enter", "\n": "enter", "\x03": "q"}.get(ch, ch)
+
+def draw_list(images, sel):
+    cols, rows = shutil.get_terminal_size()
+    out = ["\x1b[H\x1b[2J", f"  LEGEND IMAGES  ({len(images)} found)\r\n\r\n"]
+    start = max(0, min(sel - (rows - 8) // 2, max(0, len(images) - (rows - 8))))
+    for i in range(start, min(len(images), start + rows - 8)):
+        marker = ">" if i == sel else " "
+        name = os.path.basename(images[i])
+        folder = os.path.dirname(images[i])
+        line = f" {marker} {name}  ({folder})"
+        if i == sel:
+            out.append(f"\x1b[48;5;21m\x1b[1;37m{line[:cols-1]:<{cols-1}}\x1b[0m\r\n")
+        else:
+            out.append(line[:cols - 1] + "\r\n")
+    if not images:
+        out.append("  No images in this folder, Pictures, Downloads or home.\r\n")
+    out.append(f"\r\n  up/down or j/k move · enter view · o open path/URL · r rescan · q quit")
+    sys.stdout.write("".join(out))
+    sys.stdout.flush()
+
 def show(path):
     cols, rows = shutil.get_terminal_size()
-    subprocess.run(["chafa", f"--size={cols}x{max(5, rows - 4)}",
+    sys.stdout.write("\x1b[H\x1b[2J")
+    sys.stdout.flush()
+    # Force full-colour block rendering: auto-detection inside tmux/Legend
+    # can downgrade to washed-out symbols, which looks broken.
+    subprocess.run(["chafa", "--format=symbols", "--symbols=block",
+                    "--colors=full", "--color-space=rgb",
+                    "--dither=diffusion", "--work=9",
+                    f"--size={cols}x{max(5, rows - 3)}",
                     "--animate=off", path])
+    sys.stdout.write(f"\r\n  {os.path.basename(path)} · n/right next · p/left previous · q back")
+    sys.stdout.flush()
+
+def prompt_path(raw):
+    # Leave raw mode briefly to type a path or URL.
+    termios.tcsetattr(raw.fd, termios.TCSADRAIN, raw.old)
+    sys.stdout.write("\x1b[?25h\r\n  path or URL: ")
+    sys.stdout.flush()
+    try:
+        value = input().strip()
+    except EOFError:
+        value = ""
+    tty.setraw(raw.fd)
+    sys.stdout.write("\x1b[?25l")
+    return value
 
 def main():
     if not shutil.which("chafa"):
         print("\n  chafa is not installed — install Legend Images from the Store.\n")
         input("  Press Enter to go back to the hub...")
         return
-    if len(sys.argv) > 1:
-        show(sys.argv[1])
-        input("\n  Press Enter to go back to the hub...")
-        return
     images = find_images()
-    while True:
-        print("\n  LEGEND IMAGES")
-        if not images:
-            print("  No images found in this folder, Pictures, Downloads or home.")
-        for i, path in enumerate(images[:30], 1):
-            print(f"  {i}. {os.path.basename(path)}  ({os.path.dirname(path)})")
-        print("\n  number = view · o = open path or URL · r = rescan · q = quit")
-        cmd = input("  > ").strip()
-        if cmd == "q":
-            break
-        if cmd == "r":
-            images = find_images()
-            continue
-        target = None
-        if cmd == "o":
-            target = input("  path or URL: ").strip()
-        elif cmd.isdigit() and 1 <= int(cmd) <= len(images):
-            target = images[int(cmd) - 1]
-        if target:
-            idx = images.index(target) if target in images else -1
-            while True:
-                print()
-                show(target)
-                print(f"\n  {os.path.basename(target)} · n next · p previous · q back")
-                key = input("  > ").strip()
-                if key == "n" and 0 <= idx < len(images) - 1:
-                    idx += 1; target = images[idx]
-                elif key == "p" and idx > 0:
-                    idx -= 1; target = images[idx]
+    sel = 0
+    if len(sys.argv) > 1:
+        images = [sys.argv[1]] + images
+    with Raw() as raw:
+        while True:
+            draw_list(images, sel)
+            key = raw.key()
+            if key == "q" or key == "esc":
+                break
+            if key in ("up", "k") and images:
+                sel = (sel - 1) % len(images)
+            elif key in ("down", "j") and images:
+                sel = (sel + 1) % len(images)
+            elif key == "r":
+                images = find_images()
+                sel = 0
+            elif key == "o":
+                target = prompt_path(raw)
+                if target:
+                    images = [target] + [i for i in images if i != target]
+                    sel = 0
+                    key = "enter"
                 else:
-                    break
+                    continue
+            if key == "enter" and images:
+                while True:
+                    show(images[sel])
+                    key = raw.key()
+                    if key in ("n", "right") and sel < len(images) - 1:
+                        sel += 1
+                    elif key in ("p", "left") and sel > 0:
+                        sel -= 1
+                    else:
+                        break
 
 if __name__ == "__main__":
     main()
