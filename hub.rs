@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.6.0";
+const VERSION: &str = "2.7.0";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -970,7 +970,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
     lines.push(row(format!("{}{}{}", DIM, truncate(&sub, inner), RESET)));
     lines.push(border_line(b.ml, b.mr));
 
-    let footer_rows = 2; // separator + status/footer row, always reserved
+    let footer_rows = 3; // separator + status row + shortcuts row, always reserved
     let body_rows = rows.saturating_sub(lines.len() + footer_rows + 1).max(3);
     let list_w = if cfg.show_details && cols >= 76 {
         (inner * cfg.list_width_percent / 100).max(30)
@@ -1238,10 +1238,13 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
     } else if state.assign_key {
         lines.push(row(format!("{}{}Press the new key for this app… (Esc cancels){}", pad, colour_code("yellow"), RESET)));
     } else if state.edit_mode {
-        lines.push(row(format!("{}{}EDIT: ↑↓ select · [ ] move app · c change key · E/Esc done (saved automatically){}", pad, colour_code("yellow"), RESET)));
+        lines.push(row(format!("{}{}EDIT: ↑↓ select · [ ] move app · c change key · e/Esc done (saved automatically){}", pad, colour_code("yellow"), RESET)));
     } else if !state.status.is_empty() {
         lines.push(row(format!("{}{}{}{}", pad, colour_code("green"), truncate(&state.status, inner.saturating_sub(cfg.padding * 2)), RESET)));
-    } else if cfg.show_footer {
+    } else {
+        lines.push(row(String::new()));
+    }
+    if cfg.show_footer {
         let help = match state.screen {
             Screen::Home => format!(
                 "↑↓/jk move · Enter open · letter jumps · {} Store · {} reorder/keys · {} folders · ^T theme · ^L logo · {} update · {} search · ^G config · {} quit",
@@ -2152,7 +2155,7 @@ fn main() {
         if state.confirm.is_some() {
             let action = state.confirm_action.take();
             state.confirm = None;
-            if keys == b"y" || keys == b"Y" {
+            if keys == b"y" {
                 match action {
                     Some(ConfirmAction::Install(app)) => {
                         state.status = install_app(&cfg, &mut stdout, &mut stdin, &app);
@@ -2577,7 +2580,8 @@ fn main() {
                     state.browser_scroll = (state.browser_scroll + 15).min(state.browser_lines.len().saturating_sub(1));
                 } else if keys == b"g" {
                     state.browser_scroll = 0;
-                } else if keys == b"G" {
+                } else if keys == b"\x1b[F" || keys == b"\x1b[4~" {
+                    // End key: jump to bottom (no capital shortcuts).
                     state.browser_scroll = state.browser_lines.len().saturating_sub(1);
                 } else if keys == b"\x03" {
                     break;
