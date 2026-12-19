@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Legend Images: image viewer made for Legend Hub, powered by chafa.
+Real images rendered in the terminal with coloured blocks — like Browsh, for pictures.
+"""
+import os, shutil, subprocess, sys
+
+EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ppm", ".pgm"}
+
+def find_images():
+    roots = [os.getcwd(), os.path.expanduser("~/Pictures"),
+             os.path.expanduser("~/Downloads"), os.path.expanduser("~")]
+    seen, out = set(), []
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for dirpath, dirs, files in os.walk(root):
+            depth = dirpath[len(root):].count(os.sep)
+            if depth > 2:
+                dirs[:] = []
+                continue
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            for f in sorted(files):
+                if os.path.splitext(f)[1].lower() in EXTS:
+                    path = os.path.join(dirpath, f)
+                    if path not in seen:
+                        seen.add(path)
+                        out.append(path)
+            if len(out) >= 200:
+                return out
+    return out
+
+def show(path):
+    cols, rows = shutil.get_terminal_size()
+    subprocess.run(["chafa", f"--size={cols}x{max(5, rows - 4)}",
+                    "--animate=off", path])
+
+def main():
+    if not shutil.which("chafa"):
+        print("\n  chafa is not installed — install Legend Images from the Store.\n")
+        input("  Press Enter to go back to the hub...")
+        return
+    if len(sys.argv) > 1:
+        show(sys.argv[1])
+        input("\n  Press Enter to go back to the hub...")
+        return
+    images = find_images()
+    while True:
+        print("\n  LEGEND IMAGES")
+        if not images:
+            print("  No images found in this folder, Pictures, Downloads or home.")
+        for i, path in enumerate(images[:30], 1):
+            print(f"  {i}. {os.path.basename(path)}  ({os.path.dirname(path)})")
+        print("\n  number = view · o = open path or URL · r = rescan · q = quit")
+        cmd = input("  > ").strip()
+        if cmd == "q":
+            break
+        if cmd == "r":
+            images = find_images()
+            continue
+        target = None
+        if cmd == "o":
+            target = input("  path or URL: ").strip()
+        elif cmd.isdigit() and 1 <= int(cmd) <= len(images):
+            target = images[int(cmd) - 1]
+        if target:
+            idx = images.index(target) if target in images else -1
+            while True:
+                print()
+                show(target)
+                print(f"\n  {os.path.basename(target)} · n next · p previous · q back")
+                key = input("  > ").strip()
+                if key == "n" and 0 <= idx < len(images) - 1:
+                    idx += 1; target = images[idx]
+                elif key == "p" and idx > 0:
+                    idx -= 1; target = images[idx]
+                else:
+                    break
+
+if __name__ == "__main__":
+    main()
