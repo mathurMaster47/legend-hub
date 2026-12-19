@@ -2148,8 +2148,8 @@ fn update_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app:
 }
 
 fn uninstall_command(app: &StoreApp) -> Option<String> {
-    if app.badge {
-        // Made-for-Legend-Hub apps are a script in ~/.local/bin — removing
+    if app.badge || !app.author.is_empty() {
+        // Made-for-Legend-Hub and community apps are a script in ~/.local/bin — removing
         // that script is the uninstall. Shared helpers it installed (like
         // chafa for Legend Images) are left alone for other apps.
         let script = app.run_cmd();
