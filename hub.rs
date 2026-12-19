@@ -811,7 +811,7 @@ fn badge_chip() -> String {
 }
 
 fn unverified_chip(author: &str) -> String {
-    format!("{} ⚠ NOT VERIFIED · by {} {}", bg_code("red"), author, RESET)
+    format!("{} ⚠ NOT VERIFIED · by {} {}", bg_code("yellow"), author, RESET)
 }
 
 fn parse_catalog(text: &str) -> Vec<StoreApp> {
@@ -1383,9 +1383,9 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
                     right_col.push(badge_chip());
                 } else if !a.author.is_empty() {
                     right_col.push(unverified_chip(&a.author));
-                    right_col.push(format!("{}Community app by {}.{}", colour_code("red"), a.author, RESET));
-                    right_col.push(format!("{}Not verified by Legend Hub.{}", colour_code("red"), RESET));
-                    right_col.push(format!("{}Install and open at your own risk.{}", colour_code("red"), RESET));
+                    right_col.push(format!("{}Community app by {}.{}", colour_code("yellow"), a.author, RESET));
+                    right_col.push(format!("{}Not verified by Legend Hub.{}", colour_code("yellow"), RESET));
+                    right_col.push(format!("{}Install and open at your own risk.{}", colour_code("yellow"), RESET));
                 }
                 right_col.push(String::new());
                 right_col.push(a.desc.clone());
