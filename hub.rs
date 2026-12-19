@@ -23,7 +23,7 @@ fn install_escape_handler() {
     unsafe { signal(10, escape_handler as usize); } // SIGUSR1
 }
 
-const VERSION: &str = "3.1.1";
+const VERSION: &str = "3.1.2";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -796,6 +796,7 @@ fn load_tools(cfg: &Config) -> Vec<Tool> {
         tool(b'c', '\u{f073}', "red", "Calendar", "this month", "cal", &[], true),
         tool(b'm', '\u{f001}', "green", "Music", "cmus / ncspot", first_of(&["cmus", "ncspot"]), &[], false),
         tool(cfg.browser_key, '\u{f268}', "cyan", "Browser", "built-in text web", "__browser", &[], false),
+        tool(b'q', '\u{f011}', "red", "Exit", "leave Legend Hub", "__exit", &[], false),
     ];
     load_custom(&mut v);
     // Apps removed from Home with Ctrl+X stay removed.
@@ -3037,7 +3038,9 @@ fn main() {
                 } else if keys == b"\r" || keys == b"\n" {
                     let visible = filtered_tools(&tools, &effective_search);
                     if let Some(t) = visible.get(state.sel).cloned() {
-                        if t.cmd == "__browser" {
+                        if t.cmd == "__exit" {
+                            break;
+                        } else if t.cmd == "__browser" {
                             state.screen = Screen::Browser;
                             if state.browser_lines.is_empty() {
                                 state.browser_input = Some(String::new());
@@ -3051,7 +3054,9 @@ fn main() {
                 } else if n == 1 {
                     if let Some(i) = tools.iter().position(|t| t.key == keys[0]) {
                         let t = tools[i].clone();
-                        if t.cmd == "__browser" {
+                        if t.cmd == "__exit" {
+                            break;
+                        } else if t.cmd == "__browser" {
                             state.screen = Screen::Browser;
                             if state.browser_lines.is_empty() {
                                 state.browser_input = Some(String::new());
