@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.10.0";
+const VERSION: &str = "2.10.1";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -1134,15 +1134,30 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
         }
         Screen::Store => {
             let cats = categories(apps);
-            // Category tabs row
+            // Category tabs row: scrolls so the selected category is always
+            // fully visible, with < > markers when more are off-screen.
+            let widths: Vec<usize> = cats.iter().map(|c| c.chars().count() + 3).collect();
+            let mut start = 0usize;
+            while start < state.cat_sel {
+                let used: usize = widths[start..=state.cat_sel].iter().sum();
+                if used <= list_w.saturating_sub(4) { break; }
+                start += 1;
+            }
             let mut tabs = String::new();
-            for (i, c) in cats.iter().enumerate() {
+            let mut used = 0usize;
+            if start > 0 { tabs.push_str(&format!("{}< {}", DIM, RESET)); used += 2; }
+            let mut end = start;
+            for i in start..cats.len() {
+                if used + widths[i] > list_w.saturating_sub(2) && i > start { break; }
+                used += widths[i];
+                end = i + 1;
                 if i == state.cat_sel && state.search.as_deref().unwrap_or("").is_empty() {
-                    tabs.push_str(&format!("{}{} {} {}{} ", bg_code(&cfg.selected_colour), "", c, "", RESET));
+                    tabs.push_str(&format!("{} {} {} ", bg_code(&cfg.selected_colour), cats[i], RESET));
                 } else {
-                    tabs.push_str(&format!("{}{}{}  ", DIM, c, RESET));
+                    tabs.push_str(&format!("{}{}{}  ", DIM, cats[i], RESET));
                 }
             }
+            if end < cats.len() { tabs.push_str(&format!("{}>{}", DIM, RESET)); }
             left.push(tabs);
             left.push(String::new());
             let visible = store_visible(apps, &cats, state.cat_sel, &state.search);
@@ -1987,6 +2002,32 @@ fn free_key(cfg: &Config, app: &StoreApp) -> u8 {
     app.key
 }
 
+
+/// Add a Store app to Home (apps.conf) if it is not there yet, picking a
+/// clash-free key. Returns true if it was added. Pre-installed apps like
+/// python3 use this too: being installed is not the same as being on Home.
+fn add_to_home(cfg: &Config, app: &StoreApp) -> bool {
+    let path = apps_conf_path();
+    let existing = fs::read_to_string(&path).unwrap_or_default();
+    if existing.lines().any(|l| {
+        let parts: Vec<&str> = l.split('|').map(|s| s.trim()).collect();
+        parts.len() >= 2 && parts[1] == app.name
+    }) {
+        return false;
+    }
+    if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let home_key = free_key(cfg, app);
+    let line = format!(
+        "{} | {} | {} | {} | {:x} | {} | {}{}",
+        home_key as char, app.name, app.desc, app.run, app.icon as u32,
+        app.colour, app.pause, if app.badge { " | legend" } else { "" }
+    );
+    let _ = fs::write(&path, format!("{}{}\n", existing, line));
+    true
+}
+
 fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &StoreApp, job_command: &str, verb: &str) -> String {
     // Sudo password, asked inside the hub with masking, only if needed.
     let mut password: Option<String> = None;
@@ -2682,10 +2723,15 @@ fn main() {
                 } else if keys == b"\r" || keys == b"\n" {
                     if let Some(app) = visible.get(state.store_sel).map(|a| (*a).clone()) {
                         if app.installed() {
+                            let added = add_to_home(&cfg, &app);
+                            if added { tools = load_tools(&cfg); }
                             let mut parts = app.run.split_whitespace();
                             let cmd = parts.next().unwrap_or("").to_string();
                             let args: Vec<String> = parts.map(|a| a.to_string()).collect();
                             state.status = run_cooked(&mut stdout, &cmd, &args, app.pause);
+                            if added && state.status.is_empty() {
+                                state.status = format!("{} added to Home ✓", app.name);
+                            }
                         } else if cfg.confirm_install {
                             state.confirm = Some(format!("Install {}?", app.name));
                             state.confirm_action = Some(ConfirmAction::Install(app));
