@@ -31,7 +31,7 @@ If `rustc` is not found: `source ~/.cargo/env`, or install Rust with
   branch, a bit like Debian trixie vs stable)
 - `/` search · `Esc` clears the filter
 - `F` — go to a different folder (browse or type a path); Shell, Ranger and Git then run from there, so Git works in any repo
-- `Ctrl+T` — cycle themes: legend, matrix, sunset, ocean, mono, royal
+- `Ctrl+T opens the theme menu: pick a preset (legend, matrix, sunset, ocean, mono, royal) or choose your own background, primary and secondary colours with a live preview. Enter saves, Esc cancels.
 - `o` — built-in text browser: type an address or search, `1`-`9` follow links, `b` back, `O` opens the page in Chrome
 - `E` — reorder apps and change their keys right in the hub (`[ ]` move, `c` new key), saved automatically, no config file needed
 - `Ctrl+E` — add your own apps (`~/.config/legend-hub/apps.conf`)

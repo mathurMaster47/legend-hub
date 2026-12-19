@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.4.0";
+const VERSION: &str = "2.5.0";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -22,13 +22,63 @@ fn colour_code(name: &str) -> &'static str {
         "cyan" => "\x1b[1;36m",
         "green" => "\x1b[1;32m",
         "yellow" => "\x1b[1;33m",
-        "magenta" | "purple" | "pink" => "\x1b[1;35m",
+        "magenta" => "\x1b[1;35m",
         "red" => "\x1b[1;31m",
         "orange" => "\x1b[38;5;208m",
         "white" => "\x1b[1;37m",
         "grey" | "gray" => "\x1b[38;5;245m",
+        "black" => "\x1b[38;5;16m",
+        "navy" => "\x1b[38;5;17m",
+        "darkgrey" | "darkgray" => "\x1b[38;5;238m",
+        "maroon" => "\x1b[38;5;88m",
+        "purple" => "\x1b[38;5;129m",
+        "pink" => "\x1b[38;5;213m",
+        "gold" => "\x1b[38;5;220m",
+        "lime" => "\x1b[38;5;118m",
+        "teal" => "\x1b[38;5;37m",
+        "brown" => "\x1b[38;5;130m",
+        "olive" => "\x1b[38;5;100m",
+        "silver" => "\x1b[38;5;250m",
         _ => "\x1b[1;37m",
     }
+}
+
+
+const PALETTE: &[&str] = &[
+    "black", "navy", "darkgrey", "blue", "cyan", "teal", "green", "lime",
+    "yellow", "gold", "orange", "red", "maroon", "magenta", "purple", "pink",
+    "brown", "olive", "grey", "silver", "white",
+];
+
+fn background_code(name: &str) -> &'static str {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "navy" => "\x1b[48;5;17m",
+        "darkgrey" | "darkgray" => "\x1b[48;5;238m",
+        "blue" => "\x1b[48;5;21m",
+        "cyan" => "\x1b[48;5;51m",
+        "teal" => "\x1b[48;5;37m",
+        "green" => "\x1b[48;5;46m",
+        "lime" => "\x1b[48;5;118m",
+        "yellow" => "\x1b[48;5;226m",
+        "gold" => "\x1b[48;5;220m",
+        "orange" => "\x1b[48;5;208m",
+        "red" => "\x1b[48;5;196m",
+        "maroon" => "\x1b[48;5;88m",
+        "magenta" => "\x1b[48;5;201m",
+        "purple" => "\x1b[48;5;129m",
+        "pink" => "\x1b[48;5;213m",
+        "brown" => "\x1b[48;5;130m",
+        "olive" => "\x1b[48;5;100m",
+        "grey" | "gray" => "\x1b[48;5;244m",
+        "silver" => "\x1b[48;5;250m",
+        "white" => "\x1b[48;5;255m",
+        _ => "\x1b[48;5;16m",
+    }
+}
+
+fn with_background(cfg: &Config, frame: String) -> String {
+    let bg = background_code(&cfg.background_colour);
+    format!("{}{}", bg, frame.replace(RESET, &format!("{}{}", RESET, bg)))
 }
 
 fn bg_code(name: &str) -> &'static str {
@@ -90,6 +140,9 @@ struct Config {
     browser_home: String,
     search_engine: String,
     theme: String,
+    background_colour: String,
+    primary_colour: String,
+    secondary_colour: String,
 }
 
 impl Default for Config {
@@ -138,6 +191,9 @@ impl Default for Config {
             browser_home: "https://html.duckduckgo.com/html/".into(),
             search_engine: "https://html.duckduckgo.com/html/?q=".into(),
             theme: "legend".into(),
+            background_colour: "black".into(),
+            primary_colour: "yellow".into(),
+            secondary_colour: "blue".into(),
         }
     }
 }
@@ -231,6 +287,9 @@ fn load_config() -> Config {
             "browser_home" => c.browser_home = v.into(),
             "search_engine" => c.search_engine = v.into(),
             "theme" => c.theme = v.into(),
+            "background_colour" => c.background_colour = v.into(),
+            "primary_colour" => c.primary_colour = v.into(),
+            "secondary_colour" => c.secondary_colour = v.into(),
             _ => {}
         }
     }
@@ -241,41 +300,54 @@ fn load_config() -> Config {
 const THEMES: &[&str] = &["legend", "matrix", "sunset", "ocean", "mono", "royal"];
 
 fn apply_theme(c: &mut Config) {
-    // A theme sets the whole palette; individual colour keys in hub.conf
-    // are used when theme = custom.
-    let (border, title, accent, selected, style) = match c.theme.as_str() {
-        "matrix" => ("green", "green", "green", "green", "square"),
-        "sunset" => ("orange", "red", "yellow", "orange", "rounded"),
-        "ocean" => ("cyan", "cyan", "white", "cyan", "double"),
-        "mono" => ("grey", "white", "grey", "grey", "square"),
-        "royal" => ("magenta", "yellow", "magenta", "magenta", "double"),
-        "custom" => return,
-        _ => ("blue", "yellow", "cyan", "blue", "rounded"),
+    // Primary = title/accent/splash. Secondary = border/selected.
+    // A preset sets background + primary + secondary; custom uses hub.conf.
+    let (bg, primary, secondary, style) = match c.theme.as_str() {
+        "matrix" => ("black", "green", "green", "square"),
+        "sunset" => ("maroon", "yellow", "orange", "rounded"),
+        "ocean" => ("navy", "cyan", "blue", "double"),
+        "mono" => ("darkgrey", "white", "grey", "square"),
+        "royal" => ("purple", "yellow", "magenta", "double"),
+        "custom" => {
+            c.title_colour = c.primary_colour.clone();
+            c.accent_colour = c.primary_colour.clone();
+            c.splash_colour = c.primary_colour.clone();
+            c.border_colour = c.secondary_colour.clone();
+            c.selected_colour = c.secondary_colour.clone();
+            return;
+        }
+        _ => ("black", "yellow", "blue", "rounded"),
     };
-    c.border_colour = border.into();
-    c.title_colour = title.into();
-    c.accent_colour = accent.into();
-    c.selected_colour = selected.into();
+    c.background_colour = bg.into();
+    c.primary_colour = primary.into();
+    c.secondary_colour = secondary.into();
+    c.border_colour = secondary.into();
+    c.title_colour = primary.into();
+    c.accent_colour = primary.into();
+    c.selected_colour = secondary.into();
     c.border_style = style.into();
-    c.splash_colour = title.into();
+    c.splash_colour = primary.into();
 }
 
-fn save_theme(theme: &str) {
+fn save_config_values(values: &[(&str, &str)]) {
     let path = hub_conf_path();
     let _ = fs::create_dir_all(config_dir());
     let existing = fs::read_to_string(&path).unwrap_or_else(|_| DEFAULT_HUB_CONF.to_string());
     let mut lines: Vec<String> = Vec::new();
-    let mut done = false;
+    let mut done: Vec<&str> = Vec::new();
     for line in existing.lines() {
-        if line.trim_start().starts_with("theme") && line.contains('=') {
-            lines.push(format!("theme = {}", theme));
-            done = true;
+        let key = line.split('=').next().unwrap_or("").trim();
+        if let Some((k, v)) = values.iter().find(|(k, _)| *k == key) {
+            lines.push(format!("{} = {}", k, v));
+            done.push(k);
         } else {
             lines.push(line.to_string());
         }
     }
-    if !done {
-        lines.push(format!("theme = {}", theme));
+    for (k, v) in values {
+        if !done.contains(k) {
+            lines.push(format!("{} = {}", k, v));
+        }
     }
     let _ = fs::write(&path, lines.join("\n") + "\n");
 }
@@ -338,8 +410,11 @@ browser_external_key = x
 browser_home = https://html.duckduckgo.com/html/
 search_engine = https://html.duckduckgo.com/html/?q=
 
-# Theme: legend, matrix, sunset, ocean, mono, royal (Ctrl+T cycles)
+# Theme menu: Ctrl+T — presets, or your own background/primary/secondary
 theme = legend
+background_colour = black
+primary_colour = yellow
+secondary_colour = blue
 ";
 
 #[derive(Clone)]
@@ -767,6 +842,7 @@ enum Screen {
     Store,
     Browser,
     Folders,
+    Theme,
 }
 
 struct State {
@@ -788,6 +864,8 @@ struct State {
     assign_key: bool,
     folder_sel: usize,
     folder_input: Option<String>,
+    theme_row: usize,
+    theme_backup: Option<Config>,
 }
 
 #[derive(Clone)]
@@ -859,6 +937,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
         Screen::Store => "STORE",
         Screen::Browser => "BROWSER",
         Screen::Folders => "FOLDERS",
+        Screen::Theme => "THEME",
     };
     let title = format!("{}{}{}{}{}{}", pad, colour_code(&cfg.title_colour), BOLD, UNDERLINE, cfg.title, RESET);
     let mut right = format!("{}{}{}", colour_code(&cfg.accent_colour), screen_name, RESET);
@@ -953,6 +1032,58 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
             right_col.push(String::new());
             right_col.push(format!("{}Press {} for the Store{}", DIM, cfg.store_key as char, RESET));
             right_col.push(format!("{}Ctrl+E add apps · Ctrl+G config{}", DIM, RESET));
+        }
+        Screen::Theme => {
+            // Left: preset + background/primary/secondary rows. Right: live preview.
+            let rows: Vec<(String, String)> = {
+                let mut v: Vec<(String, String)> = THEMES.iter().map(|name| {
+                    let mark = if cfg.theme == *name { "●" } else { "○" };
+                    (format!("{} {}", mark, name), "preset".to_string())
+                }).collect();
+                v.push(("Background".into(), cfg.background_colour.clone()));
+                v.push(("Primary".into(), cfg.primary_colour.clone()));
+                v.push(("Secondary".into(), cfg.secondary_colour.clone()));
+                v
+            };
+            left.push(format!("{}{}Choose a preset, or make your own:{}", colour_code(&cfg.accent_colour), BOLD, RESET));
+            left.push(String::new());
+            for (i, (label, value)) in rows.iter().enumerate() {
+                let marker = if i == state.theme_row { "›" } else { " " };
+                let swatch = if i >= THEMES.len() {
+                    format!("{}  {} ", background_code(value), RESET)
+                } else {
+                    String::new()
+                };
+                let r = if i >= THEMES.len() {
+                    format!("{} {:<12} {}‹ {} ›", marker, label, swatch, value)
+                } else {
+                    format!("{} {}", marker, label)
+                };
+                if i == state.theme_row {
+                    left.push(format!("{}{}{}", bg_code(&cfg.selected_colour), pad_to(r, list_w), RESET));
+                } else {
+                    left.push(r);
+                }
+            }
+            left.push(String::new());
+            left.push(format!("{}←→ change · Enter save · Esc cancel{}", DIM, RESET));
+            // Live preview mini-hub
+            right_col.push(format!("{}{}Preview{}", colour_code(&cfg.accent_colour), BOLD, RESET));
+            right_col.push(String::new());
+            let pw = 30usize;
+            right_col.push(format!("{}{}{}{}", colour_code(&cfg.border_colour), "╭", "─".repeat(pw), "╮"));
+            right_col.push(format!("{}{} {}{}{}LEGEND HUB{}  {}HOME{} {}{}", colour_code(&cfg.border_colour), "│", colour_code(&cfg.primary_colour), BOLD, "", RESET, colour_code(&cfg.primary_colour), RESET, colour_code(&cfg.border_colour), "│"));
+            right_col.push(format!("{}{} {}{} [r]  Ranger{} {}{}", colour_code(&cfg.border_colour), "│", bg_code(&cfg.secondary_colour), pad_to("› [s]  Shell".to_string(), pw - 2), RESET, colour_code(&cfg.border_colour), "│"));
+            right_col.push(format!("{}{}   [a]  Aerc{} {}{}", colour_code(&cfg.border_colour), "│", " ".repeat(pw - 13), colour_code(&cfg.border_colour), "│"));
+            right_col.push(format!("{}{} {}{}primary text{}          {}{}", colour_code(&cfg.border_colour), "│", colour_code(&cfg.primary_colour), "", RESET, colour_code(&cfg.border_colour), "│"));
+            right_col.push(format!("{}{}{}{}", colour_code(&cfg.border_colour), "╰", "─".repeat(pw), "╯"));
+            right_col.push(String::new());
+            right_col.push(format!("Background  {}{}  {} {}", background_code(&cfg.background_colour), RESET, cfg.background_colour, ""));
+            right_col.push(format!("Primary     {}{}  {} {}", background_code(&cfg.primary_colour), RESET, cfg.primary_colour, ""));
+            right_col.push(format!("Secondary   {}{}  {} {}", background_code(&cfg.secondary_colour), RESET, cfg.secondary_colour, ""));
+            right_col.push(String::new());
+            right_col.push(format!("{}The whole hub behind this{}", DIM, RESET));
+            right_col.push(format!("{}menu is the preview.{}", DIM, RESET));
         }
         Screen::Store => {
             let cats = categories(apps);
@@ -1074,6 +1205,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
         Screen::Store => state.store_sel + 2,
         Screen::Browser => state.browser_scroll + 2,
         Screen::Folders => state.folder_sel + 2,
+        Screen::Theme => state.theme_row + 2,
     };
     let start = if sel_row >= body_rows { sel_row + 1 - body_rows } else { 0 };
     for i in 0..body_rows {
@@ -1117,6 +1249,9 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
             Screen::Folders => format!(
                 "↑↓/jk move · Enter open folder · Space use this folder · i type path · ~ home · q/Esc Home"
             ),
+            Screen::Theme => format!(
+                "↑↓/jk choose · ←→/hl change colour or preset · Enter save · Esc/q cancel"
+            ),
             Screen::Browser => format!(
                 "↑↓/jk scroll · {} address/search · 1-9 follow link · b back · {} open in Chrome · Tab Home · {} quit",
                 cfg.browser_key as char, cfg.browser_external_key as char, cfg.quit_key as char
@@ -1135,7 +1270,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
     while lines.len() < rows {
         lines.push(String::new());
     }
-    format!("\x1b[H{}", lines.join("\r\n"))
+    with_background(cfg, format!("\x1b[H{}", lines.join("\r\n")))
 }
 
 
@@ -1938,6 +2073,8 @@ fn main() {
         assign_key: false,
         folder_sel: 0,
         folder_input: None,
+        theme_row: 0,
+        theme_backup: None,
     };
     let mut stdout = io::stdout();
     let mut stdin = io::stdin();
@@ -2256,12 +2393,10 @@ fn main() {
                         state.status = "Logo saved ✓".into();
                     }
                 } else if keys == b"\x14" {
-                    // Ctrl+T: cycle theme, saved automatically.
-                    let idx = THEMES.iter().position(|t| *t == cfg.theme).unwrap_or(0);
-                    cfg.theme = THEMES[(idx + 1) % THEMES.len()].to_string();
-                    apply_theme(&mut cfg);
-                    save_theme(&cfg.theme);
-                    state.status = format!("Theme: {} ✓", cfg.theme);
+                    // Ctrl+T: theme menu with live preview.
+                    state.theme_backup = Some(cfg.clone());
+                    state.theme_row = THEMES.iter().position(|t| *t == cfg.theme).unwrap_or(THEMES.len());
+                    state.screen = Screen::Theme;
                 } else if keys == [cfg.folders_key] {
                     state.screen = Screen::Folders;
                     state.folder_sel = 0;
@@ -2433,6 +2568,53 @@ fn main() {
                         state.browser_links = links;
                         state.browser_scroll = 0;
                         state.status = err;
+                    }
+                }
+            }
+            Screen::Theme => {
+                let total = THEMES.len() + 3;
+                if keys == b"\x1b[A" || keys == b"k" {
+                    state.theme_row = (state.theme_row + total - 1) % total;
+                } else if keys == b"\x1b[B" || keys == b"j" {
+                    state.theme_row = (state.theme_row + 1) % total;
+                } else if keys == b"\x1b" || keys == [cfg.quit_key] {
+                    if let Some(backup) = state.theme_backup.take() {
+                        cfg = backup;
+                    }
+                    state.screen = Screen::Home;
+                    state.status = "Theme unchanged".into();
+                } else if keys == b"\r" || keys == b"\n" {
+                    save_config_values(&[
+                        ("theme", &cfg.theme.clone()),
+                        ("background_colour", &cfg.background_colour.clone()),
+                        ("primary_colour", &cfg.primary_colour.clone()),
+                        ("secondary_colour", &cfg.secondary_colour.clone()),
+                    ]);
+                    state.theme_backup = None;
+                    state.screen = Screen::Home;
+                    state.status = format!("Theme saved: {} · {} / {} / {} ✓", cfg.theme, cfg.background_colour, cfg.primary_colour, cfg.secondary_colour);
+                } else if keys == b"\x1b[C" || keys == b"l" || keys == b"\x1b[D" || keys == b"h" {
+                    let dir: i32 = if keys == b"\x1b[C" || keys == b"l" { 1 } else { -1 };
+                    if state.theme_row < THEMES.len() {
+                        let idx = (state.theme_row as i32 + dir).rem_euclid(THEMES.len() as i32) as usize;
+                        state.theme_row = idx;
+                        cfg.theme = THEMES[idx].to_string();
+                        apply_theme(&mut cfg);
+                    } else {
+                        cfg.theme = "custom".into();
+                        let current = match state.theme_row {
+                            x if x == THEMES.len() => cfg.background_colour.clone(),
+                            x if x == THEMES.len() + 1 => cfg.primary_colour.clone(),
+                            _ => cfg.secondary_colour.clone(),
+                        };
+                        let idx = PALETTE.iter().position(|c| *c == current).unwrap_or(0);
+                        let next = PALETTE[(idx as i32 + dir).rem_euclid(PALETTE.len() as i32) as usize].to_string();
+                        match state.theme_row {
+                            x if x == THEMES.len() => cfg.background_colour = next,
+                            x if x == THEMES.len() + 1 => cfg.primary_colour = next,
+                            _ => cfg.secondary_colour = next,
+                        }
+                        apply_theme(&mut cfg);
                     }
                 }
             }
