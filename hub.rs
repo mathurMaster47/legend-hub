@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.9.3";
+const VERSION: &str = "2.9.4";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -590,6 +590,35 @@ fn save_order_and_keys(tools: &[Tool]) {
     let _ = fs::write(keys_conf_path(), keys.join("\n") + "\n");
 }
 
+
+/// Existing Home apps installed before the clash fix may still carry a key
+/// like `e` that belongs to the hub's own shortcuts. Reassign those (and any
+/// duplicates) to a free key automatically and save, so the control bar
+/// always wins.
+fn fix_key_clashes(cfg: &Config, tools: &mut Vec<Tool>) {
+    let reserved = [
+        cfg.quit_key, cfg.store_key, cfg.update_key, cfg.search_key,
+        cfg.edit_key, cfg.folders_key, cfg.browser_key, b'j', b'k',
+    ];
+    let mut used: Vec<u8> = Vec::new();
+    let mut changed = false;
+    for tool in tools.iter_mut() {
+        if reserved.contains(&tool.key) || used.contains(&tool.key) {
+            for candidate in b"bdhilpvwxz0123456789;,.-=[]\\'`!@#$%^&*()_+{}|:<>?".iter() {
+                if !reserved.contains(candidate) && !used.contains(candidate) {
+                    tool.key = *candidate;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        used.push(tool.key);
+    }
+    if changed {
+        save_order_and_keys(tools);
+    }
+}
+
 fn load_tools(cfg: &Config) -> Vec<Tool> {
     let git_args: &[&str] = if which("lazygit") { &[] } else { &["log", "--oneline", "--graph", "--decorate", "-20"] };
     let mut v = vec![
@@ -605,6 +634,7 @@ fn load_tools(cfg: &Config) -> Vec<Tool> {
     ];
     load_custom(&mut v);
     apply_order_and_keys(&mut v);
+    fix_key_clashes(cfg, &mut v);
     if cfg.hide_unavailable {
         v.retain(|t| t.cmd.starts_with("__") || which(&t.cmd));
     }
