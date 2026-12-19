@@ -1,0 +1,7 @@
+#!/usr/bin/env python3
+"""Hello Legend: test community app by mmaster54."""
+print()
+print("  Hello from mmaster54!")
+print("  This is a test community app — NOT VERIFIED badge working?")
+print()
+input("  Press Enter to go back to the hub...")
