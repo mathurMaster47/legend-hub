@@ -23,7 +23,7 @@ fn install_escape_handler() {
     unsafe { signal(10, escape_handler as usize); } // SIGUSR1
 }
 
-const VERSION: &str = "3.0.6";
+const VERSION: &str = "3.0.7";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -2604,9 +2604,27 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
     }
 }
 
+/// Make sure tmux has the Ctrl+B H escape binding, so the user never has
+/// to edit ~/.tmux.conf themselves. Runs once per hub start, only inside tmux.
+fn ensure_escape_binding() {
+    if env::var_os("TMUX").is_none() || cfg!(windows) {
+        return;
+    }
+    let conf = home().join(".tmux.conf");
+    let text = fs::read_to_string(&conf).unwrap_or_default();
+    if text.contains("pkill -USR1 -x hub") {
+        return;
+    }
+    let line = "\n# Legend Hub escape hatch: Ctrl+B H returns to the hub\nbind H run-shell \"pkill -USR1 -x hub\"\n";
+    if fs::write(&conf, text + line).is_ok() {
+        let _ = Command::new("tmux").args(["source-file", &conf.display().to_string()]).status();
+    }
+}
+
 fn main() {
     #[cfg(unix)]
     install_escape_handler();
+    ensure_escape_binding();
     let mut cfg = load_config();
     let mut tools = load_tools(&cfg);
     let mut apps = load_catalog();
