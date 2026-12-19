@@ -10,7 +10,20 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "3.0.5";
+static ESCAPE_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(unix)]
+extern "C" fn escape_handler(_sig: i32) {
+    ESCAPE_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(unix)]
+fn install_escape_handler() {
+    extern "C" { fn signal(signum: i32, handler: usize) -> usize; }
+    unsafe { signal(10, escape_handler as usize); } // SIGUSR1
+}
+
+const VERSION: &str = "3.0.6";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -1544,7 +1557,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
     if cfg.show_footer {
         let help = match state.screen {
             Screen::Home => format!(
-                "↑↓/jk move · Enter open · letter jumps · ^X remove · ^{ } Store · ^{} reorder/keys · ^{} folders · ^Y theme · ^L logo · ^N icons · ^{} update · ^{} search · ^G config · ^{} quit",
+                "↑↓/jk move · Enter open · letter jumps · ^X remove · ^B H escape app · ^{ } Store · ^{} reorder/keys · ^{} folders · ^Y theme · ^L logo · ^N icons · ^{} update · ^{} search · ^G config · ^{} quit",
                 cfg.store_key as char, cfg.edit_key as char, cfg.folders_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
             ),
             Screen::Folders => format!(
@@ -2017,9 +2030,47 @@ fn run_cooked(stdout: &mut io::Stdout, cmd: &str, args: &[String], pause: bool) 
     stty(&["sane"]);
     let expanded = expand_home(cmd);
     let expanded_args: Vec<String> = args.iter().map(|a| expand_home(a).display().to_string()).collect();
-    let status = Command::new(&expanded).args(&expanded_args).status();
-    let msg = match status {
-        Ok(_) => String::new(),
+    ESCAPE_REQUESTED.store(false, std::sync::atomic::Ordering::SeqCst);
+    let mut command = Command::new(&expanded);
+    command.args(&expanded_args);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        unsafe {
+            command.pre_exec(|| {
+                extern "C" { fn setsid() -> i32; }
+                setsid();
+                Ok(())
+            });
+        }
+    }
+    let msg = match command.spawn() {
+        Ok(mut child) => {
+            let pid = child.id();
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break String::new(),
+                    Ok(None) => {
+                        if ESCAPE_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
+                            // Escape hatch: kill the app's whole process group
+                            // and come straight back to the hub.
+                            #[cfg(unix)]
+                            {
+                                let _ = Command::new("kill").args(["-TERM", &format!("-{}", pid)]).status();
+                            }
+                            #[cfg(windows)]
+                            {
+                                let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).status();
+                            }
+                            let _ = child.wait();
+                            break "Escaped back to Legend Hub ✓".to_string();
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                    Err(e) => break format!("could not wait for {}: {}", cmd, e),
+                }
+            }
+        }
         Err(e) => format!("could not start {}: {}", cmd, e),
     };
     if pause {
@@ -2554,6 +2605,8 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
 }
 
 fn main() {
+    #[cfg(unix)]
+    install_escape_handler();
     let mut cfg = load_config();
     let mut tools = load_tools(&cfg);
     let mut apps = load_catalog();
