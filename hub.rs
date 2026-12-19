@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.10.2";
+const VERSION: &str = "2.10.3";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -1034,7 +1034,10 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
             if visible.is_empty() {
                 left.push(format!("{}No apps match.{}", DIM, RESET));
             }
-            for (i, t) in visible.iter().enumerate() {
+            let home_start = if visible.len() > body_rows {
+                state.sel.saturating_sub(body_rows / 2).min(visible.len() - body_rows)
+            } else { 0 };
+            for (i, t) in visible.iter().enumerate().skip(home_start).take(body_rows) {
                 let installed = which(&t.cmd);
                 let marker = if i == state.sel { "›" } else { " " };
                 let icon = if cfg.show_icons { format!("{}{}{}  ", colour_code(&t.colour), t.icon, RESET) } else { String::new() };
@@ -1164,7 +1167,11 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
             if visible.is_empty() {
                 left.push(format!("{}Nothing here. Press {} to refresh the catalog.{}", DIM, cfg.update_key as char, RESET));
             }
-            for (i, a) in visible.iter().enumerate() {
+            let store_rows = body_rows.saturating_sub(2).max(3);
+            let store_start = if visible.len() > store_rows {
+                state.store_sel.saturating_sub(store_rows / 2).min(visible.len() - store_rows)
+            } else { 0 };
+            for (i, a) in visible.iter().enumerate().skip(store_start).take(store_rows) {
                 let marker = if i == state.store_sel { "›" } else { " " };
                 let icon = if cfg.show_icons { format!("{}{}{}  ", colour_code(&a.colour), a.icon, RESET) } else { String::new() };
                 let badge = if a.installed() {
@@ -1331,7 +1338,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
                 cfg.browser_key as char, cfg.browser_external_key as char, cfg.quit_key as char
             ),
             Screen::Store => format!(
-                "←→/hl category · ↑↓/jk move · Enter install/open · {} update app · d remove from Home · x uninstall · ^{} refresh · ^{} search · Tab/q Home · ^{} quit",
+                "←→/hl category · ↑↓/jk move · Enter install/open · a add to Home · {} update app · d remove from Home · x uninstall · ^{} refresh · ^{} search · Tab/q Home · ^{} quit",
                 cfg.app_update_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
             ),
         };
@@ -2702,6 +2709,15 @@ fn main() {
                         } else {
                             state.confirm = Some(format!("Uninstall {}? The package and its Home entry will be removed.", app.name));
                             state.confirm_action = Some(ConfirmAction::Uninstall(app));
+                        }
+                    }
+                } else if keys == b"a" {
+                    if let Some(app) = visible.get(state.store_sel).map(|a| (*a).clone()) {
+                        if add_to_home(&cfg, &app) {
+                            tools = load_tools(&cfg);
+                            state.status = format!("{} added to Home ✓", app.name);
+                        } else {
+                            state.status = format!("{} is already on Home", app.name);
                         }
                     }
                 } else if keys == b"d" {
