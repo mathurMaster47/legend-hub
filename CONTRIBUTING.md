@@ -63,3 +63,10 @@ python3 validate_catalog.py
 
 It checks the format, duplicate names, reserved keys and colours.
 Terminal apps only — if it needs a GUI, it does not belong in Legend Hub.
+
+## Updating or removing your app
+
+Only the named author can update or remove their own app.
+
+- **Update:** open a pull request changing your catalog line and/or your script in `apps/`. Users get it on Ctrl+U, and press `r` in the Store to update the installed copy.
+- **Remove:** open a pull request deleting your catalog line (and your script in `apps/` if you added one). The app disappears from the Store on the next Ctrl+U; people who already installed it can delete it with `x` in the Store.
