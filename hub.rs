@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "3.0.4";
+const VERSION: &str = "3.0.5";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -750,6 +750,27 @@ fn fix_key_clashes(cfg: &Config, tools: &mut Vec<Tool>) {
     }
 }
 
+/// Remove an app from Home: delete its apps.conf line if it has one, and
+/// remember the name in hidden.conf so built-ins stay removed too.
+/// The app itself is not uninstalled; re-add it from the Store with `a`.
+fn remove_from_home(name: &str) {
+    let _ = fs::create_dir_all(config_dir());
+    if let Ok(text) = fs::read_to_string(apps_conf_path()) {
+        let kept: Vec<&str> = text.lines().filter(|line| {
+            let parts: Vec<&str> = line.split('|').map(|s| s.trim()).collect();
+            !(parts.len() >= 2 && parts[1] == name)
+        }).collect();
+        let _ = fs::write(apps_conf_path(), kept.join("\n") + "\n");
+    }
+    let hidden_path = config_dir().join("hidden.conf");
+    let mut names: Vec<String> = fs::read_to_string(&hidden_path).unwrap_or_default()
+        .lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    if !names.iter().any(|n| n == name) {
+        names.push(name.to_string());
+    }
+    let _ = fs::write(&hidden_path, names.join("\n") + "\n");
+}
+
 fn load_tools(cfg: &Config) -> Vec<Tool> {
     let git_args: &[&str] = if which("lazygit") { &[] } else { &["log", "--oneline", "--graph", "--decorate", "-20"] };
     let mut v = vec![
@@ -764,6 +785,11 @@ fn load_tools(cfg: &Config) -> Vec<Tool> {
         tool(cfg.browser_key, '\u{f268}', "cyan", "Browser", "built-in text web", "__browser", &[], false),
     ];
     load_custom(&mut v);
+    // Apps removed from Home with Ctrl+X stay removed.
+    if let Ok(hidden) = fs::read_to_string(config_dir().join("hidden.conf")) {
+        let names: Vec<String> = hidden.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        v.retain(|tool| !names.iter().any(|n| n == &tool.name));
+    }
     apply_order_and_keys(&mut v);
     fix_key_clashes(cfg, &mut v);
     if cfg.hide_unavailable {
@@ -1518,7 +1544,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
     if cfg.show_footer {
         let help = match state.screen {
             Screen::Home => format!(
-                "↑↓/jk move · Enter open · letter jumps · ^{ } Store · ^{} reorder/keys · ^{} folders · ^Y theme · ^L logo · ^N icons · ^{} update · ^{} search · ^G config · ^{} quit",
+                "↑↓/jk move · Enter open · letter jumps · ^X remove · ^{ } Store · ^{} reorder/keys · ^{} folders · ^Y theme · ^L logo · ^N icons · ^{} update · ^{} search · ^G config · ^{} quit",
                 cfg.store_key as char, cfg.edit_key as char, cfg.folders_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
             ),
             Screen::Folders => format!(
@@ -2829,6 +2855,16 @@ fn main() {
                 } else if keys == b"\x1b[B" || keys == b"j" {
                     if visible_len > 0 {
                         state.sel = (state.sel + 1) % visible_len;
+                    }
+                } else if keys == b"\x18" {
+                    // Ctrl+X remove selected app from Home (not uninstall)
+                    let visible = filtered_tools(&tools, &effective_search);
+                    if let Some(tool) = visible.get(state.sel) {
+                        let name = tool.name.clone();
+                        remove_from_home(&name);
+                        tools = load_tools(&cfg);
+                        state.sel = 0;
+                        state.status = format!("Removed {} from Home — re-add it from the Store with a", name);
                     }
                 } else if keys == [cfg.quit_key & 0x1f] || keys == b"\x03" {
                     break;
