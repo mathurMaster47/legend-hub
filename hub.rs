@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.2.0";
+const VERSION: &str = "2.3.0";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -86,6 +86,7 @@ struct Config {
     browser_key: u8,
     browser_home: String,
     search_engine: String,
+    theme: String,
 }
 
 impl Default for Config {
@@ -130,6 +131,7 @@ impl Default for Config {
             browser_key: b'o',
             browser_home: "https://html.duckduckgo.com/html/".into(),
             search_engine: "https://html.duckduckgo.com/html/?q=".into(),
+            theme: "legend".into(),
         }
     }
 }
@@ -219,10 +221,54 @@ fn load_config() -> Config {
             "browser_key" => c.browser_key = v.as_bytes().first().copied().unwrap_or(b'o'),
             "browser_home" => c.browser_home = v.into(),
             "search_engine" => c.search_engine = v.into(),
+            "theme" => c.theme = v.into(),
             _ => {}
         }
     }
+    apply_theme(&mut c);
     c
+}
+
+const THEMES: &[&str] = &["legend", "matrix", "sunset", "ocean", "mono", "royal"];
+
+fn apply_theme(c: &mut Config) {
+    // A theme sets the whole palette; individual colour keys in hub.conf
+    // are used when theme = custom.
+    let (border, title, accent, selected, style) = match c.theme.as_str() {
+        "matrix" => ("green", "green", "green", "green", "square"),
+        "sunset" => ("orange", "red", "yellow", "orange", "rounded"),
+        "ocean" => ("cyan", "cyan", "white", "cyan", "double"),
+        "mono" => ("grey", "white", "grey", "grey", "square"),
+        "royal" => ("magenta", "yellow", "magenta", "magenta", "double"),
+        "custom" => return,
+        _ => ("blue", "yellow", "cyan", "blue", "rounded"),
+    };
+    c.border_colour = border.into();
+    c.title_colour = title.into();
+    c.accent_colour = accent.into();
+    c.selected_colour = selected.into();
+    c.border_style = style.into();
+    c.splash_colour = title.into();
+}
+
+fn save_theme(theme: &str) {
+    let path = hub_conf_path();
+    let _ = fs::create_dir_all(config_dir());
+    let existing = fs::read_to_string(&path).unwrap_or_else(|_| DEFAULT_HUB_CONF.to_string());
+    let mut lines: Vec<String> = Vec::new();
+    let mut done = false;
+    for line in existing.lines() {
+        if line.trim_start().starts_with("theme") && line.contains('=') {
+            lines.push(format!("theme = {}", theme));
+            done = true;
+        } else {
+            lines.push(line.to_string());
+        }
+    }
+    if !done {
+        lines.push(format!("theme = {}", theme));
+    }
+    let _ = fs::write(&path, lines.join("\n") + "\n");
 }
 
 const DEFAULT_HUB_CONF: &str = "\
@@ -279,6 +325,9 @@ splash_colour = yellow
 browser_key = o
 browser_home = https://html.duckduckgo.com/html/
 search_engine = https://html.duckduckgo.com/html/?q=
+
+# Theme: legend, matrix, sunset, ocean, mono, royal (Ctrl+T cycles)
+theme = legend
 ";
 
 #[derive(Clone)]
@@ -366,6 +415,54 @@ fn load_custom(tools: &mut Vec<Tool>) {
     }
 }
 
+
+fn order_conf_path() -> PathBuf { config_dir().join("order.conf") }
+fn keys_conf_path() -> PathBuf { config_dir().join("keys.conf") }
+
+/// Reorder + custom keys chosen in the hub's edit mode (press E on Home).
+/// Saved by app name so they survive catalog updates, no config editing needed.
+fn apply_order_and_keys(tools: &mut Vec<Tool>) {
+    if let Ok(text) = fs::read_to_string(keys_conf_path()) {
+        for line in text.lines() {
+            if let Some((name, key)) = line.trim().split_once('=') {
+                if let Some(tool) = tools.iter_mut().find(|t| t.name == name.trim()) {
+                    if let Some(k) = key.trim().as_bytes().first() {
+                        tool.key = *k;
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(text) = fs::read_to_string(order_conf_path()) {
+        let order: Vec<String> = text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        tools.sort_by_key(|tool| order.iter().position(|n| n == &tool.name).unwrap_or(usize::MAX));
+    }
+}
+
+fn save_order_and_keys(tools: &[Tool]) {
+    let _ = fs::create_dir_all(config_dir());
+    // Keep entries for currently-hidden apps so their order/keys survive.
+    let mut order: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
+    if let Ok(old) = fs::read_to_string(order_conf_path()) {
+        for name in old.lines().map(|l| l.trim()).filter(|l| !l.is_empty()) {
+            if !order.iter().any(|n| n == name) {
+                order.push(name.to_string());
+            }
+        }
+    }
+    let _ = fs::write(order_conf_path(), order.join("\n") + "\n");
+    let mut keys: Vec<String> = tools.iter().map(|t| format!("{}={}", t.name, t.key as char)).collect();
+    if let Ok(old) = fs::read_to_string(keys_conf_path()) {
+        for line in old.lines().map(|l| l.trim()).filter(|l| !l.is_empty()) {
+            let name = line.split('=').next().unwrap_or("").trim();
+            if !tools.iter().any(|t| t.name == name) {
+                keys.push(line.to_string());
+            }
+        }
+    }
+    let _ = fs::write(keys_conf_path(), keys.join("\n") + "\n");
+}
+
 fn load_tools(cfg: &Config) -> Vec<Tool> {
     let git_args: &[&str] = if which("lazygit") { &[] } else { &["log", "--oneline", "--graph", "--decorate", "-20"] };
     let mut v = vec![
@@ -380,6 +477,7 @@ fn load_tools(cfg: &Config) -> Vec<Tool> {
         tool(cfg.browser_key, '\u{f268}', "cyan", "Browser", "built-in text web", "__browser", &[], false),
     ];
     load_custom(&mut v);
+    apply_order_and_keys(&mut v);
     if cfg.hide_unavailable {
         v.retain(|t| t.cmd.starts_with("__") || which(&t.cmd));
     }
@@ -430,6 +528,7 @@ Files | l | lf | fast file manager | lf | sudo apt install -y lf | f07b | green 
 Files | e | tree | folder tree view | tree | sudo apt install -y tree | f07b | white | true
 Internet | w | Newsboat | RSS reader | newsboat | sudo apt install -y newsboat | f09e | orange | false
 Internet | W | w3m | web browser in terminal | w3m | sudo apt install -y w3m | f268 | cyan | false
+Internet | y | Browsh | real Firefox browser in terminal, JS+images | browsh | sudo apt install -y firefox-esr && curl -L -o /tmp/browsh.deb https://github.com/browsh-org/browsh/releases/download/v1.8.2/browsh_1.8.2_linux_amd64.deb && sudo apt install -y /tmp/browsh.deb | f268 | orange | false
 Internet | i | HTTPie | friendly HTTP client | http | sudo apt install -y httpie | f0c2 | green | true
 Music | M | cmus | music player | cmus | sudo apt install -y cmus | f001 | green | false
 Music | v | mpv | play anything | mpv | sudo apt install -y mpv | f04b | magenta | false
@@ -655,6 +754,7 @@ enum Screen {
     Home,
     Store,
     Browser,
+    Folders,
 }
 
 struct State {
@@ -672,6 +772,10 @@ struct State {
     browser_scroll: usize,
     browser_history: Vec<String>,
     browser_input: Option<String>,
+    edit_mode: bool,
+    assign_key: bool,
+    folder_sel: usize,
+    folder_input: Option<String>,
 }
 
 #[derive(Clone)]
@@ -705,6 +809,26 @@ fn store_visible<'a>(apps: &'a [StoreApp], cats: &[String], cat_sel: usize, sear
     }
 }
 
+
+fn folder_entries() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = env::current_dir() {
+        if let Some(parent) = cwd.parent() {
+            out.push(parent.to_path_buf());
+        }
+        if let Ok(read) = fs::read_dir(&cwd) {
+            let mut dirs: Vec<PathBuf> = read
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            dirs.sort();
+            out.extend(dirs);
+        }
+    }
+    out
+}
+
 fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: &str, date: &str) -> String {
     let (rows, cols) = term_size();
     let b = borders(&cfg.border_style);
@@ -722,6 +846,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
         Screen::Home => "HOME",
         Screen::Store => "STORE",
         Screen::Browser => "BROWSER",
+        Screen::Folders => "FOLDERS",
     };
     let title = format!("{}{}{}{}{}{}", pad, colour_code(&cfg.title_colour), BOLD, UNDERLINE, cfg.title, RESET);
     let mut right = format!("{}{}{}", colour_code(&cfg.accent_colour), screen_name, RESET);
@@ -860,15 +985,9 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
                 right_col.push(format!("{}Key{}     {}", DIM, RESET, a.key as char));
                 right_col.push(format!("{}Status{}  {}", DIM, RESET, if a.installed() { "installed ✓" } else { "not installed" }));
                 right_col.push(String::new());
-                right_col.push(format!("{}Install command:{}", DIM, RESET));
-                // Wrap the install command by hand.
-                let mut rest = a.install.as_str();
-                let w = detail_w.saturating_sub(2).max(10);
-                while !rest.is_empty() {
-                    let take = rest.char_indices().nth(w).map(|(i, _)| i).unwrap_or(rest.len());
-                    right_col.push(format!("  {}", &rest[..take]));
-                    rest = &rest[take..];
-                }
+                right_col.push(format!("{}Installs quietly behind{}", DIM, RESET));
+                right_col.push(format!("{}a progress bar + mini-game.{}", DIM, RESET));
+                right_col.push(format!("{}No CLI is shown.{}", DIM, RESET));
                 right_col.push(String::new());
                 right_col.push(format!("{}Enter installs it and adds it to Home.{}", DIM, RESET));
             }
@@ -899,6 +1018,42 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
             right_col.push(format!("{}no images. O opens{}", DIM, RESET));
             right_col.push(format!("{}the page in Chrome.{}", DIM, RESET));
         }
+        Screen::Folders => {
+            let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
+            left.push(format!("{}{}{}{}", colour_code(&cfg.accent_colour), BOLD, truncate(&cwd, list_w), RESET));
+            left.push(String::new());
+            let entries = folder_entries();
+            if entries.is_empty() {
+                left.push(format!("{}No folders here.{}", DIM, RESET));
+            }
+            for (i, path) in entries.iter().enumerate() {
+                let marker = if i == state.folder_sel { "›" } else { " " };
+                let name = if i == 0 && path.parent().is_some() && env::current_dir().map(|c| c.parent() == Some(path.as_path())).unwrap_or(false) {
+                    ".. (up)".to_string()
+                } else {
+                    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.display().to_string())
+                };
+                let icon = if cfg.show_icons { format!("{}{}{}  ", colour_code("yellow"), '\u{f07b}', RESET) } else { String::new() };
+                let r = format!("{} {}{}", marker, icon, name);
+                if i == state.folder_sel {
+                    left.push(format!("{}{}{}", bg_code(&cfg.selected_colour), pad_to(r, list_w), RESET));
+                } else {
+                    left.push(r);
+                }
+            }
+            right_col.push(format!("{}{}Go to a folder{}", colour_code(&cfg.accent_colour), BOLD, RESET));
+            right_col.push(String::new());
+            right_col.push("Enter opens the folder.".into());
+            right_col.push("Space stays here and".into());
+            right_col.push("goes back Home.".into());
+            right_col.push(String::new());
+            right_col.push(format!("{}Apps then run from here —{}", DIM, RESET));
+            right_col.push(format!("{}Shell, Ranger and Git{}", DIM, RESET));
+            right_col.push(format!("{}all start in this folder,{}", DIM, RESET));
+            right_col.push(format!("{}so Git works in any repo.{}", DIM, RESET));
+            right_col.push(String::new());
+            right_col.push(format!("{}i type a path · ~ home{}", DIM, RESET));
+        }
     }
 
     // Scroll the list so the selection stays visible.
@@ -906,6 +1061,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
         Screen::Home => state.sel,
         Screen::Store => state.store_sel + 2,
         Screen::Browser => state.browser_scroll + 2,
+        Screen::Folders => state.folder_sel + 2,
     };
     let start = if sel_row >= body_rows { sel_row + 1 - body_rows } else { 0 };
     for i in 0..body_rows {
@@ -928,17 +1084,26 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
     lines.push(border_line(b.ml, b.mr));
     if let Some(prompt) = &state.confirm {
         lines.push(row(format!("{}{}  {}  [y/n]{}", pad, colour_code("yellow"), truncate(prompt, inner.saturating_sub(10)), RESET)));
+    } else if let Some(q) = &state.folder_input {
+        lines.push(row(format!("{}{}Folder path: {}▌{}", pad, colour_code(&cfg.accent_colour), q, RESET)));
     } else if let Some(q) = &state.browser_input {
         lines.push(row(format!("{}{}Address/search: {}▌{}", pad, colour_code(&cfg.accent_colour), q, RESET)));
     } else if let Some(q) = state.search.as_ref().filter(|q| !q.starts_with('\u{1}')) {
         lines.push(row(format!("{}{}Search: {}▌{}", pad, colour_code(&cfg.accent_colour), q, RESET)));
+    } else if state.assign_key {
+        lines.push(row(format!("{}{}Press the new key for this app… (Esc cancels){}", pad, colour_code("yellow"), RESET)));
+    } else if state.edit_mode {
+        lines.push(row(format!("{}{}EDIT: ↑↓ select · [ ] move app · c change key · E/Esc done (saved automatically){}", pad, colour_code("yellow"), RESET)));
     } else if !state.status.is_empty() {
         lines.push(row(format!("{}{}{}{}", pad, colour_code("green"), truncate(&state.status, inner.saturating_sub(cfg.padding * 2)), RESET)));
     } else if cfg.show_footer {
         let help = match state.screen {
             Screen::Home => format!(
-                "↑↓/jk move · Enter open · letter jumps · {} Store · {} update · {} search · ^E apps · ^G config · {} quit",
+                "↑↓/jk move · Enter open · letter jumps · {} Store · E reorder/keys · F folders · ^T theme · {} update · {} search · ^G config · {} quit",
                 cfg.store_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
+            ),
+            Screen::Folders => format!(
+                "↑↓/jk move · Enter open folder · Space use this folder · i type path · ~ home · q/Esc Home"
             ),
             Screen::Browser => format!(
                 "↑↓/jk scroll · {} address/search · 1-9 follow link · b back · O open in Chrome · Tab Home · {} quit",
@@ -1228,12 +1393,10 @@ fn fetch_page(cfg: &Config, stdout: &mut io::Stdout, input: &str) -> (String, Ve
     } else {
         format!("{}{}", cfg.search_engine, url_encode(input))
     };
-    leave_screen(stdout);
-    println!("Loading {} …", url);
+    let _ = stdout;
     let output = Command::new("curl")
         .args(["-L", "-s", "--max-time", "20", "-A", "Mozilla/5.0 (Legend Hub text browser)", &url])
         .output();
-    enter_screen(stdout);
     match output {
         Ok(out) if !out.stdout.is_empty() => {
             let html = String::from_utf8_lossy(&out.stdout);
@@ -1299,32 +1462,24 @@ fn edit_file(cfg: &Config, stdout: &mut io::Stdout, path: &PathBuf, seed: &str) 
 }
 
 /// Clone or pull the store/update repo. Returns a status message.
-fn refresh_repo(cfg: &Config, stdout: &mut io::Stdout, quiet: bool) -> String {
+fn refresh_repo(cfg: &Config, _stdout: &mut io::Stdout, _quiet: bool) -> String {
+    // Git runs silently in the background — no CLI is shown.
     if !which("git") {
         return "git is not installed, using the built-in catalog".into();
     }
     let dir = repo_dir();
     let _ = fs::create_dir_all(cache_dir());
-    leave_screen(stdout);
-    println!("Updating Legend Hub catalog from {} (channel {})…", cfg.repo_url, cfg.channel);
-    let status = if dir.join(".git").exists() {
+    let output = if dir.join(".git").exists() {
         Command::new("git")
             .args(["-C", &dir.display().to_string(), "pull", "--ff-only", "origin", &cfg.channel])
-            .status()
+            .output()
     } else {
         Command::new("git")
             .args(["clone", "--depth", "1", "--branch", &cfg.channel, &cfg.repo_url, &dir.display().to_string()])
-            .status()
+            .output()
     };
-    if !quiet {
-        print!("\nPress Enter to continue…");
-        let _ = io::stdout().flush();
-        let mut buf = String::new();
-        let _ = io::stdin().read_line(&mut buf);
-    }
-    enter_screen(stdout);
-    match status {
-        Ok(s) if s.success() => "Catalog updated from GitHub ✓".into(),
+    match output {
+        Ok(o) if o.status.success() => "Catalog updated from GitHub ✓".into(),
         Ok(_) => "Could not update (offline?), using cached catalog".into(),
         Err(e) => format!("git failed: {}", e),
     }
@@ -1335,7 +1490,7 @@ fn repo_version() -> Option<String> {
 }
 
 /// Build the repo's hub.rs over the installed binary, then restart.
-fn self_update(cfg: &Config, stdout: &mut io::Stdout) -> String {
+fn self_update(cfg: &Config, _stdout: &mut io::Stdout) -> String {
     let src = repo_dir().join("hub.rs");
     if !src.exists() {
         return "No hub.rs in the repo yet — nothing to update to".into();
@@ -1345,70 +1500,301 @@ fn self_update(cfg: &Config, stdout: &mut io::Stdout) -> String {
     }
     let target = expand_home(&cfg.binary_path);
     let tmp = target.with_extension("new");
-    leave_screen(stdout);
-    println!("Building Legend Hub update…");
-    let status = Command::new("rustc")
+    // Build silently — no CLI shown. Log kept for the Shell if needed.
+    let output = Command::new("rustc")
         .args(["-O", "-C", "strip=symbols", &src.display().to_string(), "-o", &tmp.display().to_string()])
-        .status();
-    match status {
-        Ok(s) if s.success() => {
+        .output();
+    match output {
+        Ok(o) if o.status.success() => {
+            let _ = fs::write(cache_dir().join("update.log"), &o.stderr);
             if fs::rename(&tmp, &target).is_ok() {
-                println!("Updated ✓ restarting…");
                 let _ = Command::new(&target).status();
                 std::process::exit(0);
             }
-            enter_screen(stdout);
             "Built the update but could not replace the binary".into()
         }
-        _ => {
-            print!("\nBuild failed. Press Enter to continue…");
-            let _ = io::stdout().flush();
-            let mut buf = String::new();
-            let _ = io::stdin().read_line(&mut buf);
-            enter_screen(stdout);
-            "Update build failed, still on the old version".into()
+        Ok(o) => {
+            let _ = fs::create_dir_all(cache_dir());
+            let _ = fs::write(cache_dir().join("update.log"), &o.stderr);
+            "Update build failed, still on the old version (log in ~/.local/share/legend-hub/update.log)".into()
+        }
+        Err(e) => format!("could not run rustc: {}", e),
+    }
+}
+
+fn install_progress(log: &PathBuf) -> (Option<usize>, &'static str) {
+    let text = fs::read_to_string(log).unwrap_or_default();
+    let mut pct: Option<usize> = None;
+    for token in text.split(|c: char| !(c.is_ascii_digit() || c == '%')) {
+        if let Some(num) = token.strip_suffix('%') {
+            if let Ok(v) = num.parse::<usize>() {
+                if v <= 100 {
+                    pct = Some(v);
+                }
+            }
+        }
+    }
+    let stage = if text.contains("Setting up") {
+        "Setting up…"
+    } else if text.contains("Unpacking") {
+        "Unpacking…"
+    } else if text.contains("Get:") || text.contains("Downloading") {
+        "Downloading…"
+    } else if text.contains("Reading package lists") {
+        "Reading package lists…"
+    } else {
+        "Working…"
+    };
+    let stage_pct = match stage {
+        "Setting up…" => Some(90),
+        "Unpacking…" => Some(70),
+        "Downloading…" => Some(40),
+        "Reading package lists…" => Some(15),
+        _ => None,
+    };
+    (pct.or(stage_pct), stage)
+}
+
+fn prompt_password(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app_name: &str) -> Option<String> {
+    // Masked password entry inside the hub — no CLI is ever shown.
+    let mut password = String::new();
+    let mut buf = [0u8; 32];
+    loop {
+        let (rows, cols) = term_size();
+        let b = borders(&cfg.border_style);
+        let bc = colour_code(&cfg.border_colour);
+        let inner = cols.saturating_sub(2);
+        let mut lines: Vec<String> = Vec::new();
+        lines.push(format!("{}{}{}{}{}", bc, b.tl, b.h.repeat(inner), b.tr, RESET));
+        let body = rows.saturating_sub(2);
+        for i in 0..body {
+            let content = match i {
+                x if x == body / 2 - 2 => format!("  Installing {} needs your password", app_name),
+                x if x == body / 2 => format!("  Password: {}", "*".repeat(password.len())),
+                x if x == body / 2 + 2 => format!("  {}Enter confirms · Esc cancels · it is only given to sudo{}", DIM, RESET),
+                _ => String::new(),
+            };
+            lines.push(format!("{}{}{}{}{}{}", bc, b.v, RESET, pad_to(content, inner), bc, b.v.to_string() + RESET));
+        }
+        lines.push(format!("{}{}{}{}{}", bc, b.bl, b.h.repeat(inner), b.br, RESET));
+        lines.truncate(rows);
+        let _ = write!(stdout, "\x1b[H{}", lines.join("\r\n"));
+        let _ = stdout.flush();
+        match stdin.read(&mut buf) {
+            Ok(0) => continue,
+            Ok(n) => {
+                for &byte in &buf[..n] {
+                    match byte {
+                        b'\r' | b'\n' => return Some(password),
+                        0x1b | 0x03 => return None,
+                        0x7f | 0x08 => {
+                            password.pop();
+                        }
+                        0x20..=0x7e => password.push(byte as char),
+                        _ => {}
+                    }
+                }
+            }
+            Err(_) => return None,
         }
     }
 }
 
-fn install_app(_cfg: &Config, stdout: &mut io::Stdout, app: &StoreApp) -> String {
-    leave_screen(stdout);
-    println!("Installing {}…\n$ {}\n", app.name, app.install);
-    let status = Command::new("bash").args(["-lc", &app.install]).status();
-    print!("\nPress Enter to continue…");
-    let _ = io::stdout().flush();
-    let mut buf = String::new();
-    let _ = io::stdin().read_line(&mut buf);
-    enter_screen(stdout);
-    match status {
-        Ok(s) if s.success() => {
-            // Add it to Home via apps.conf (once).
-            let path = apps_conf_path();
-            if let Some(dir) = path.parent() {
-                let _ = fs::create_dir_all(dir);
-            }
-            let existing = fs::read_to_string(&path).unwrap_or_default();
-            let line = format!(
-                "{} | {} | {} | {} | {:x} | {} | {}",
-                app.key as char, app.name, app.desc, app.run, app.icon as u32, app.colour, app.pause
-            );
-            if !existing.lines().any(|l| l.trim() == line) {
-                let mut text = existing;
-                if !text.is_empty() && !text.ends_with('\n') {
-                    text.push('\n');
-                }
-                text.push_str(&line);
-                text.push('\n');
-                let _ = fs::write(&path, text);
-            }
-            if app.installed() {
-                format!("{} installed ✓ press {} on Home to open it", app.name, app.key as char)
-            } else {
-                format!("{} install ran, but '{}' is not on PATH yet", app.name, app.run_cmd())
+/// Install with NO CLI shown: progress bar + a mini catch-the-stars game.
+/// Output goes to a log file; the Shell app is there if they want to DIY.
+fn install_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &StoreApp) -> String {
+    // Sudo password, asked inside the hub with masking, only if needed.
+    let mut password: Option<String> = None;
+    if app.install.contains("sudo") {
+        let ok = Command::new("sudo").args(["-n", "true"]).output().map(|o| o.status.success()).unwrap_or(false);
+        if !ok {
+            match prompt_password(cfg, stdout, stdin, &app.name) {
+                Some(pw) => password = Some(pw),
+                None => return "Install cancelled".into(),
             }
         }
-        Ok(_) => format!("{} install command failed — see output above", app.name),
-        Err(e) => format!("could not run install: {}", e),
+    }
+    let command = if password.is_some() {
+        app.install.replace("sudo ", "sudo -S -p '' ")
+    } else {
+        app.install.clone()
+    };
+    let _ = fs::create_dir_all(cache_dir());
+    let log_path = cache_dir().join("install.log");
+    let log_file = match fs::File::create(&log_path) {
+        Ok(f) => f,
+        Err(e) => return format!("could not create install log: {}", e),
+    };
+    let log_err = match log_file.try_clone() {
+        Ok(f) => f,
+        Err(e) => return format!("could not create install log: {}", e),
+    };
+    let mut child = match Command::new("bash")
+        .args(["-lc", &command])
+        .env("DEBIAN_FRONTEND", "noninteractive")
+        .stdin(if password.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() })
+        .stdout(log_file)
+        .stderr(log_err)
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => return format!("could not start install: {}", e),
+    };
+    if let (Some(pw), Some(mut child_stdin)) = (&password, child.stdin.take()) {
+        let _ = writeln!(child_stdin, "{}", pw);
+        let _ = writeln!(child_stdin, "{}", pw);
+    }
+
+    // Mini-game loop: catch the falling stars while it installs.
+    stty(&["raw", "-echo", "min", "0", "time", "1"]); // 0.1s ticks
+    let started = std::time::Instant::now();
+    let mut rng: u64 = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x2545F491);
+    let mut next_rand = move || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+    let mut player_x: i32 = 20;
+    let mut stars: Vec<(i32, i32)> = Vec::new();
+    let mut score = 0usize;
+    let mut tick = 0usize;
+    let status;
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) => {
+                status = s;
+                break;
+            }
+            Ok(None) => {}
+            Err(_) => {
+                status = child.wait().unwrap_or_else(|_| std::process::exit(1));
+                break;
+            }
+        }
+        // Input (non-blocking, 0.1s timeout)
+        let mut buf = [0u8; 16];
+        if let Ok(n) = stdin.read(&mut buf) {
+            if n > 0 {
+                let keys = &buf[..n];
+                if keys == b"\x1b[D" || keys == b"a" || keys == b"h" {
+                    player_x -= 3;
+                } else if keys == b"\x1b[C" || keys == b"d" || keys == b"l" {
+                    player_x += 3;
+                }
+            }
+        }
+        tick += 1;
+        let (rows, cols) = term_size();
+        let game_w = cols.saturating_sub(6).max(20) as i32;
+        let game_h = rows.saturating_sub(11).max(5) as i32;
+        player_x = player_x.clamp(0, game_w - 5);
+        if tick % 4 == 0 {
+            stars.push(((next_rand() % game_w as u64) as i32, 0));
+        }
+        if tick % 2 == 0 {
+            for star in stars.iter_mut() {
+                star.1 += 1;
+            }
+        }
+        stars.retain(|(x, y)| {
+            if *y >= game_h - 1 {
+                if (*x - (player_x + 2)).abs() <= 2 {
+                    score += 1;
+                }
+                false
+            } else {
+                true
+            }
+        });
+
+        let (pct, stage) = install_progress(&log_path);
+        let elapsed = started.elapsed().as_secs();
+        let bar_w = 40usize.min(cols.saturating_sub(20));
+        let filled = match pct {
+            Some(p) => bar_w * p / 100,
+            None => (tick / 2) % (bar_w + 1),
+        };
+        let bar = format!("{}{}{}{}", colour_code("green"), "█".repeat(filled), DIM, "░".repeat(bar_w - filled));
+        let pct_text = pct.map(|p| format!(" {}%", p)).unwrap_or_default();
+
+        let b = borders(&cfg.border_style);
+        let bc = colour_code(&cfg.border_colour);
+        let inner = cols.saturating_sub(2);
+        let mut lines: Vec<String> = Vec::new();
+        lines.push(format!("{}{}{}{}{}", bc, b.tl, b.h.repeat(inner), b.tr, RESET));
+        let row = |content: String| format!("{}{}{}{}{}{}", bc, b.v, RESET, pad_to(content, inner), bc, b.v.to_string() + RESET);
+        lines.push(row(format!(
+            "  {}{}{}Installing {}{}   {}{}s{}",
+            colour_code(&cfg.title_colour), BOLD, UNDERLINE, app.name, RESET, DIM, elapsed, RESET
+        )));
+        lines.push(row(format!("  {} {}{}  {}", bar, RESET, pct_text, stage)));
+        lines.push(row(format!(
+            "  {}Catch the stars! ←/→ or a/d to move · score {}{}",
+            DIM, score, RESET
+        )));
+        lines.push(row(String::new()));
+        for y in 0..game_h {
+            let mut line = vec![' '; game_w as usize];
+            for (x, sy) in &stars {
+                if *sy == y && *x >= 0 && (*x as usize) < line.len() {
+                    line[*x as usize] = '*';
+                }
+            }
+            if y == game_h - 1 {
+                for (i, ch) in "[===]".chars().enumerate() {
+                    let pos = player_x as usize + i;
+                    if pos < line.len() {
+                        line[pos] = ch;
+                    }
+                }
+            }
+            let text: String = line.into_iter().collect();
+            lines.push(row(format!("  {}{}{}", colour_code("yellow"), text, RESET)));
+        }
+        while lines.len() < rows.saturating_sub(1) {
+            lines.push(row(String::new()));
+        }
+        lines.push(format!("{}{}{}{}{}", bc, b.bl, b.h.repeat(inner), b.br, RESET));
+        lines.truncate(rows);
+        let _ = write!(stdout, "\x1b[H{}", lines.join("\r\n"));
+        let _ = stdout.flush();
+    }
+    stty(&["raw", "-echo", "min", "0", "time", "10"]); // back to 1s ticks
+
+    if status.success() {
+        let path = apps_conf_path();
+        if let Some(dir) = path.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let existing = fs::read_to_string(&path).unwrap_or_default();
+        let line = format!(
+            "{} | {} | {} | {} | {:x} | {} | {}",
+            app.key as char, app.name, app.desc, app.run, app.icon as u32, app.colour, app.pause
+        );
+        if !existing.lines().any(|l| l.trim() == line) {
+            let mut text = existing;
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&line);
+            text.push('\n');
+            let _ = fs::write(&path, text);
+        }
+        if app.installed() {
+            format!("{} installed ✓ press {} on Home · mini-game score {}", app.name, app.key as char, score)
+        } else {
+            format!("{} install ran, but '{}' is not on PATH yet · score {}", app.name, app.run_cmd(), score)
+        }
+    } else {
+        format!(
+            "{} install failed — open Shell (s) if you want to run it yourself · log: {}",
+            app.name,
+            log_path.display()
+        )
     }
 }
 
@@ -1431,6 +1817,10 @@ fn main() {
         browser_scroll: 0,
         browser_history: Vec::new(),
         browser_input: None,
+        edit_mode: false,
+        assign_key: false,
+        folder_sel: 0,
+        folder_input: None,
     };
     let mut stdout = io::stdout();
     let mut stdin = io::stdin();
@@ -1472,7 +1862,7 @@ fn main() {
             if keys == b"y" || keys == b"Y" {
                 match action {
                     Some(ConfirmAction::Install(app)) => {
-                        state.status = install_app(&cfg, &mut stdout, &app);
+                        state.status = install_app(&cfg, &mut stdout, &mut stdin, &app);
                         tools = load_tools(&cfg);
                     }
                     Some(ConfirmAction::SelfUpdate) => {
@@ -1482,6 +1872,43 @@ fn main() {
                 }
             } else {
                 state.status = "Cancelled".into();
+            }
+            draw(&mut stdout, &cfg, &tools, &apps, &state, &time, &date);
+            continue;
+        }
+
+        // Folder path typing mode.
+        if state.folder_input.is_some() {
+            match keys {
+                b"\x1b" => state.folder_input = None,
+                b"\x7f" | b"\x08" => {
+                    if let Some(q) = &mut state.folder_input {
+                        q.pop();
+                    }
+                }
+                _ => {
+                    let mut entered = false;
+                    for &byte in keys {
+                        if byte == b'\r' || byte == b'\n' {
+                            entered = true;
+                        } else if byte >= 0x20 && byte < 0x7f {
+                            if let Some(q) = &mut state.folder_input {
+                                q.push(byte as char);
+                            }
+                        }
+                    }
+                    if entered {
+                        let input = state.folder_input.take().unwrap_or_default();
+                        let path = expand_home(input.trim());
+                        if path.is_dir() {
+                            let _ = env::set_current_dir(&path);
+                            state.folder_sel = 0;
+                            state.status = format!("Now in {} ✓", path.display());
+                        } else {
+                            state.status = format!("Not a folder: {}", input.trim());
+                        }
+                    }
+                }
             }
             draw(&mut stdout, &cfg, &tools, &apps, &state, &time, &date);
             continue;
@@ -1592,6 +2019,64 @@ fn main() {
         let cats = categories(&apps);
         match state.screen {
             Screen::Home => {
+                if state.assign_key {
+                    state.assign_key = false;
+                    if keys != b"\x1b" && n == 1 && keys[0] >= 0x21 && keys[0] < 0x7f {
+                        let new_key = keys[0];
+                        let reserved = [cfg.quit_key, cfg.store_key, cfg.update_key, cfg.search_key, b'j', b'k', b'E'];
+                        if reserved.contains(&new_key) {
+                            state.status = format!("'{}' is reserved, pick another key", new_key as char);
+                        } else if state.sel < tools.len() {
+                            // Steal the key from whoever had it, so keys stay unique.
+                            for other in tools.iter_mut() {
+                                if other.key == new_key {
+                                    other.key = b'-';
+                                }
+                            }
+                            tools[state.sel].key = new_key;
+                            save_order_and_keys(&tools);
+                            state.status = format!("{} is now [{}] ✓", tools[state.sel].name, new_key as char);
+                        }
+                    }
+                } else if state.edit_mode {
+                    match keys {
+                        b"\x1b" | b"E" | b"\r" | b"\n" => {
+                            state.edit_mode = false;
+                            save_order_and_keys(&tools);
+                            state.status = "Order and keys saved ✓".into();
+                        }
+                        b"\x1b[A" | b"k" => {
+                            if !tools.is_empty() {
+                                state.sel = (state.sel + tools.len() - 1) % tools.len();
+                            }
+                        }
+                        b"\x1b[B" | b"j" => {
+                            if !tools.is_empty() {
+                                state.sel = (state.sel + 1) % tools.len();
+                            }
+                        }
+                        b"[" | b"\x1b[1;2A" => {
+                            if state.sel > 0 {
+                                tools.swap(state.sel, state.sel - 1);
+                                state.sel -= 1;
+                                save_order_and_keys(&tools);
+                            }
+                        }
+                        b"]" | b"\x1b[1;2B" => {
+                            if state.sel + 1 < tools.len() {
+                                tools.swap(state.sel, state.sel + 1);
+                                state.sel += 1;
+                                save_order_and_keys(&tools);
+                            }
+                        }
+                        b"c" => state.assign_key = true,
+                        _ => {}
+                    }
+                } else if keys == b"E" {
+                    state.edit_mode = true;
+                    state.search = None;
+                    state.status = "Edit mode: [ ] move, c change key".into();
+                } else {
                 let visible_len = filtered_tools(&tools, &effective_search).len();
                 if keys == b"\x1b[A" || keys == b"k" {
                     if visible_len > 0 {
@@ -1643,6 +2128,16 @@ fn main() {
                     if state.status.is_empty() {
                         state.status = "Config reloaded ✓".into();
                     }
+                } else if keys == b"\x14" {
+                    // Ctrl+T: cycle theme, saved automatically.
+                    let idx = THEMES.iter().position(|t| *t == cfg.theme).unwrap_or(0);
+                    cfg.theme = THEMES[(idx + 1) % THEMES.len()].to_string();
+                    apply_theme(&mut cfg);
+                    save_theme(&cfg.theme);
+                    state.status = format!("Theme: {} ✓", cfg.theme);
+                } else if keys == b"F" {
+                    state.screen = Screen::Folders;
+                    state.folder_sel = 0;
                 } else if keys == b"\r" || keys == b"\n" {
                     let visible = filtered_tools(&tools, &effective_search);
                     if let Some(t) = visible.get(state.sel).cloned() {
@@ -1672,6 +2167,7 @@ fn main() {
                         }
                     }
                 }
+                }
             }
             Screen::Store => {
                 let visible = store_visible(&apps, &cats, state.cat_sel, &effective_search);
@@ -1694,9 +2190,10 @@ fn main() {
                         state.cat_sel = (state.cat_sel + 1) % cats.len();
                         state.store_sel = 0;
                     }
-                } else if keys == [cfg.quit_key] || keys == b"\x03" {
+                } else if keys == b"\x03" {
                     break;
-                } else if keys == b"\t" || keys == [cfg.store_key] || keys == b"\x1b" {
+                } else if keys == b"\t" || keys == [cfg.store_key] || keys == b"\x1b" || keys == [cfg.quit_key] {
+                    // q in the Store goes Home — it must not close the whole hub.
                     state.screen = Screen::Home;
                 } else if keys == [cfg.update_key] {
                     state.status = refresh_repo(&cfg, &mut stdout, false);
@@ -1739,10 +2236,10 @@ fn main() {
                             let args: Vec<String> = parts.map(|a| a.to_string()).collect();
                             state.status = run_cooked(&mut stdout, &cmd, &args, app.pause);
                         } else if cfg.confirm_install {
-                            state.confirm = Some(format!("Install {}?  $ {}", app.name, app.install));
+                            state.confirm = Some(format!("Install {}?", app.name));
                             state.confirm_action = Some(ConfirmAction::Install(app));
                         } else {
-                            state.status = install_app(&cfg, &mut stdout, &app);
+                            state.status = install_app(&cfg, &mut stdout, &mut stdin, &app);
                             tools = load_tools(&cfg);
                         }
                     }
@@ -1761,9 +2258,10 @@ fn main() {
                     state.browser_scroll = 0;
                 } else if keys == b"G" {
                     state.browser_scroll = state.browser_lines.len().saturating_sub(1);
-                } else if keys == [cfg.quit_key] || keys == b"\x03" {
+                } else if keys == b"\x03" {
                     break;
-                } else if keys == b"\t" || keys == b"\x1b" {
+                } else if keys == b"\t" || keys == b"\x1b" || keys == [cfg.quit_key] {
+                    // q in the Browser goes Home too.
                     state.screen = Screen::Home;
                 } else if keys == [cfg.browser_key] {
                     state.browser_input = Some(String::new());
@@ -1808,6 +2306,46 @@ fn main() {
                         state.browser_links = links;
                         state.browser_scroll = 0;
                         state.status = err;
+                    }
+                }
+            }
+            Screen::Folders => {
+                let entries = folder_entries();
+                if keys == b"\x1b[A" || keys == b"k" {
+                    if !entries.is_empty() {
+                        state.folder_sel = (state.folder_sel + entries.len() - 1) % entries.len();
+                    }
+                } else if keys == b"\x1b[B" || keys == b"j" {
+                    if !entries.is_empty() {
+                        state.folder_sel = (state.folder_sel + 1) % entries.len();
+                    }
+                } else if keys == b"\x03" {
+                    break;
+                } else if keys == b"q" || keys == b"\x1b" || keys == b"\t" {
+                    state.screen = Screen::Home;
+                } else if keys == b" " {
+                    state.screen = Screen::Home;
+                    if let Ok(cwd) = env::current_dir() {
+                        state.status = format!("Now in {} ✓", cwd.display());
+                    }
+                } else if keys == b"i" {
+                    state.folder_input = Some(String::new());
+                } else if keys == b"~" {
+                    let _ = env::set_current_dir(home());
+                    state.folder_sel = 0;
+                } else if keys == b"\x7f" || keys == b"\x08" {
+                    if let Ok(cwd) = env::current_dir() {
+                        if let Some(parent) = cwd.parent() {
+                            let _ = env::set_current_dir(parent);
+                            state.folder_sel = 0;
+                        }
+                    }
+                } else if keys == b"\r" || keys == b"\n" || keys == b"l" || keys == b"\x1b[C" {
+                    if let Some(path) = entries.get(state.folder_sel) {
+                        if env::set_current_dir(path).is_ok() {
+                            state.folder_sel = 0;
+                            state.status = format!("Now in {} ✓", path.display());
+                        }
                     }
                 }
             }

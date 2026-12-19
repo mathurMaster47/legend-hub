@@ -30,10 +30,13 @@ If `rustc` is not found: `source ~/.cargo/env`, or install Rust with
   offers to build and restart into it (the `channel` in config picks the
   branch, a bit like Debian trixie vs stable)
 - `/` search · `Esc` clears the filter
+- `F` — go to a different folder (browse or type a path); Shell, Ranger and Git then run from there, so Git works in any repo
+- `Ctrl+T` — cycle themes: legend, matrix, sunset, ocean, mono, royal
 - `o` — built-in text browser: type an address or search, `1`-`9` follow links, `b` back, `O` opens the page in Chrome
+- `E` — reorder apps and change their keys right in the hub (`[ ]` move, `c` new key), saved automatically, no config file needed
 - `Ctrl+E` — add your own apps (`~/.config/legend-hub/apps.conf`)
 - `Ctrl+G` — configure everything (`~/.config/legend-hub/hub.conf`)
-- `q` quit
+- `q` quit (only from Home — in Store/Browser, `q` goes back Home)
 
 Apps that are not installed are hidden by default
 (`hide_unavailable = true`), so no greyed-out Music entry.
@@ -48,10 +51,12 @@ Games | 1 | nsnake | snake in the terminal | nsnake | sudo apt install -y nsnake
 ```
 
 Every hub clones/pulls this repo into `~/.local/share/legend-hub/repo`,
-shows the new app under its category, and on install it shows the install
-command, asks for confirmation, runs it, and adds the app to Home.
+shows the new app under its category, and on install it asks for
+confirmation, then installs behind a progress bar and a mini catch-the-stars
+game — no CLI output is shown (output goes to a log file; open Shell if
+you want to run an install yourself). It then adds the app to Home.
 Only install commands from repos you trust — the hub always shows the
-command before running it.
+command in the confirmation before running it.
 
 ## Updates
 

@@ -51,3 +51,6 @@ splash_colour = yellow
 browser_key = o
 browser_home = https://html.duckduckgo.com/html/
 search_engine = https://html.duckduckgo.com/html/?q=
+
+# Theme: legend, matrix, sunset, ocean, mono, royal (Ctrl+T cycles in the hub)
+theme = legend
