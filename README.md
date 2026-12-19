@@ -72,3 +72,5 @@ weather cache, binary path. See `hub.conf.example`. Changes apply as soon
 as you save and exit the editor inside the hub.
 
 In the Store, `d` removes an app from Home (package kept) and `x` uninstalls the package itself, quietly behind the progress bar and mini-game.
+
+No Nerd Font? Set `icon_mode = ascii` in hub.conf (or press Ctrl+N in the hub to cycle nerd / ascii / none) and the whole hub uses plain ASCII, so it works in the ChromeOS Terminal too.

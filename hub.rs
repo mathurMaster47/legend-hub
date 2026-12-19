@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.7.0";
+const VERSION: &str = "2.8.0";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -78,6 +78,32 @@ fn background_code(name: &str) -> &'static str {
 
 fn with_background(cfg: &Config, frame: String) -> String {
     let bg = background_code(&cfg.background_colour);
+    let frame = if cfg.icon_mode == "nerd" {
+        frame
+    } else {
+        // No Nerd Font (e.g. ChromeOS Terminal): plain ASCII everywhere.
+        // icon_mode = ascii uses # for icons, none leaves them blank.
+        let icon = if cfg.icon_mode == "none" { ' ' } else { '#' };
+        frame.chars().map(|c| match c {
+            '\u{e000}'..='\u{10ffff}' if (c as u32) >= 0xe000 => icon,
+            '│' | '▌' => '|',
+            '─' | '—' => '-',
+            '╭' | '╮' | '╰' | '╯' | '├' | '┤' | '┌' | '┐' | '└' | '┘' => '+',
+            '›' | '→' => '>',
+            '‹' | '←' => '<',
+            '↑' => '^',
+            '↓' => 'v',
+            '✓' => '+',
+            '●' => '*',
+            '○' => 'o',
+            '█' => '#',
+            '░' => '.',
+            '♛' | '★' => '*',
+            '·' => '.',
+            '…' => '.',
+            other => other,
+        }).collect()
+    };
     format!("{}{}", bg, frame.replace(RESET, &format!("{}{}", RESET, bg)))
 }
 
@@ -109,6 +135,7 @@ struct Config {
     show_sys: bool,
     show_footer: bool,
     show_icons: bool,
+    icon_mode: String,
     show_descriptions: bool,
     show_details: bool,
     padding: usize,
@@ -160,6 +187,7 @@ impl Default for Config {
             show_sys: true,
             show_footer: true,
             show_icons: true,
+            icon_mode: "nerd".into(),
             show_descriptions: true,
             show_details: true,
             padding: 1,
@@ -256,6 +284,7 @@ fn load_config() -> Config {
             "show_sys" => c.show_sys = parse_bool(v, c.show_sys),
             "show_footer" => c.show_footer = parse_bool(v, c.show_footer),
             "show_icons" => c.show_icons = parse_bool(v, c.show_icons),
+            "icon_mode" => c.icon_mode = v.to_ascii_lowercase(),
             "show_descriptions" => c.show_descriptions = parse_bool(v, c.show_descriptions),
             "show_details" => c.show_details = parse_bool(v, c.show_details),
             "padding" => c.padding = v.parse().unwrap_or(c.padding).min(8),
@@ -371,6 +400,8 @@ show_path = true
 show_sys = true
 show_footer = true
 show_icons = true
+# nerd = Nerd Font icons, ascii = # icons for ChromeOS Terminal, none = no icons (Ctrl+N cycles)
+icon_mode = nerd
 show_descriptions = true
 show_details = true
 
@@ -1247,7 +1278,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
     if cfg.show_footer {
         let help = match state.screen {
             Screen::Home => format!(
-                "↑↓/jk move · Enter open · letter jumps · {} Store · {} reorder/keys · {} folders · ^T theme · ^L logo · {} update · {} search · ^G config · {} quit",
+                "↑↓/jk move · Enter open · letter jumps · {} Store · {} reorder/keys · {} folders · ^T theme · ^L logo · ^N icons · {} update · {} search · ^G config · {} quit",
                 cfg.store_key as char, cfg.edit_key as char, cfg.folders_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
             ),
             Screen::Folders => format!(
@@ -1350,7 +1381,7 @@ fn run_with_progress(
         }
         lines.push(format!("{}{}{}{}{}", bc, b.bl, b.h.repeat(inner), b.br, RESET));
         lines.truncate(rows);
-        let _ = write!(stdout, "\x1b[H{}", lines.join("\r\n"));
+        let _ = write!(stdout, "{}", with_background(cfg, format!("\x1b[H{}", lines.join("\r\n"))));
         let _ = stdout.flush();
         match child.try_wait() {
             Ok(Some(s)) => break s,
@@ -1396,7 +1427,7 @@ fn render_splash(cfg: &Config) -> String {
     }
     lines.push(format!("{}{}{}{}{}", bc, b.bl, b.h.repeat(inner), b.br, RESET));
     lines.truncate(rows);
-    format!("\x1b[H{}", lines.join("\r\n"))
+    with_background(cfg, format!("\x1b[H{}", lines.join("\r\n")))
 }
 
 fn show_splash(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin) {
@@ -1834,7 +1865,7 @@ fn prompt_password(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin,
         }
         lines.push(format!("{}{}{}{}{}", bc, b.bl, b.h.repeat(inner), b.br, RESET));
         lines.truncate(rows);
-        let _ = write!(stdout, "\x1b[H{}", lines.join("\r\n"));
+        let _ = write!(stdout, "{}", with_background(cfg, format!("\x1b[H{}", lines.join("\r\n"))));
         let _ = stdout.flush();
         match stdin.read(&mut buf) {
             Ok(0) => continue,
@@ -2044,7 +2075,7 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
         }
         lines.push(format!("{}{}{}{}{}", bc, b.bl, b.h.repeat(inner), b.br, RESET));
         lines.truncate(rows);
-        let _ = write!(stdout, "\x1b[H{}", lines.join("\r\n"));
+        let _ = write!(stdout, "{}", with_background(cfg, format!("\x1b[H{}", lines.join("\r\n"))));
         let _ = stdout.flush();
     }
     stty(&["raw", "-echo", "min", "0", "time", "10"]); // back to 1s ticks
@@ -2443,6 +2474,15 @@ fn main() {
                     if state.status.is_empty() {
                         state.status = "Logo saved ✓".into();
                     }
+                } else if keys == b"\x0e" {
+                    // Ctrl+N: nerd -> ascii -> none icons, for terminals without a Nerd Font.
+                    cfg.icon_mode = match cfg.icon_mode.as_str() {
+                        "nerd" => "ascii".into(),
+                        "ascii" => "none".into(),
+                        _ => "nerd".into(),
+                    };
+                    save_config_values(&[("icon_mode", &cfg.icon_mode.clone())]);
+                    state.status = format!("Icons: {} ✓", cfg.icon_mode);
                 } else if keys == b"\x14" {
                     // Ctrl+T: theme menu with live preview.
                     state.theme_backup = Some(cfg.clone());
