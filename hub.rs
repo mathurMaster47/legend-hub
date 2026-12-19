@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "3.0.2";
+const VERSION: &str = "3.0.3";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -1569,6 +1569,46 @@ fn load_logo() -> Vec<String> {
     DEFAULT_LOGO.lines().map(|l| l.to_string()).collect()
 }
 
+/// Last "NN%" in a chunk of log text, if any.
+fn last_percent(text: &str) -> Option<usize> {
+    let mut found = None;
+    for token in text.split(|c: char| !(c.is_ascii_digit() || c == '%')) {
+        if let Some(num) = token.strip_suffix('%') {
+            if let Ok(v) = num.parse::<usize>() {
+                if v <= 100 {
+                    found = Some(v);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Realistic git progress: git reports each phase 0-100% separately
+/// (Receiving objects, then Resolving deltas), so map the phases onto
+/// one overall bar instead of letting it jump back to 0 between them.
+fn git_progress(text: &str) -> Option<usize> {
+    if let Some(i) = text.rfind("Resolving deltas:") {
+        if let Some(v) = last_percent(&text[i..]) {
+            return Some(70 + v * 29 / 100);
+        }
+    }
+    if let Some(i) = text.rfind("Receiving objects:") {
+        if let Some(v) = last_percent(&text[i..]) {
+            return Some(10 + v * 60 / 100);
+        }
+    }
+    if text.contains("Counting objects:") || text.contains("Compressing objects:") {
+        return Some(5);
+    }
+    last_percent(text)
+}
+
+/// A progress bar must never go backwards, whatever the log says.
+fn monotonic(shown: usize, target: usize) -> usize {
+    shown.max(target.min(99))
+}
+
 /// Fullscreen logo + progress bar while a background job runs. No CLI shown.
 fn run_with_progress(
     cfg: &Config,
@@ -1582,11 +1622,10 @@ fn run_with_progress(
     stty(&["raw", "-echo", "min", "0", "time", "1"]);
     let logo = load_logo();
     let started = std::time::Instant::now();
-    let mut tick = 0usize;
+    let mut shown_pct = 0usize;
     let status = loop {
         let mut buf = [0u8; 8];
         let _ = stdin.read(&mut buf); // swallow keys, 0.1s tick
-        tick += 1;
         let (rows, cols) = term_size();
         let b = borders(&cfg.border_style);
         let bc = colour_code(&cfg.border_colour);
@@ -1597,19 +1636,14 @@ fn run_with_progress(
         // that approaches 95% and only reaches 100% when the job finishes.
         // The bar never goes backwards.
         let log_text = fs::read_to_string(log_path).unwrap_or_default();
-        let mut reported: Option<usize> = None;
-        for token in log_text.split(|c: char| !(c.is_ascii_digit() || c == '%')) {
-            if let Some(num) = token.strip_suffix('%') {
-                if let Ok(v) = num.parse::<usize>() {
-                    if v <= 100 {
-                        reported = Some(v);
-                    }
-                }
-            }
-        }
+        let reported = git_progress(&log_text);
         let elapsed = started.elapsed().as_secs_f64();
         let estimated = (95.0 * (1.0 - (-elapsed / 6.0).exp())) as usize;
-        let pct = reported.unwrap_or(estimated).min(99);
+        // Whichever is further along, and never backwards: the estimate
+        // keeps the bar creeping while git/rustc are quiet, the reported
+        // figure takes over when it is ahead.
+        shown_pct = monotonic(shown_pct, reported.unwrap_or(0).max(estimated));
+        let pct = shown_pct;
         let filled = bar_w * pct / 100;
         let bar = format!(
             "{}{}{}{}{}",
@@ -2076,16 +2110,7 @@ fn self_update(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin) -> 
 
 fn install_progress(log: &PathBuf) -> (Option<usize>, &'static str) {
     let text = fs::read_to_string(log).unwrap_or_default();
-    let mut pct: Option<usize> = None;
-    for token in text.split(|c: char| !(c.is_ascii_digit() || c == '%')) {
-        if let Some(num) = token.strip_suffix('%') {
-            if let Ok(v) = num.parse::<usize>() {
-                if v <= 100 {
-                    pct = Some(v);
-                }
-            }
-        }
-    }
+    let pct = last_percent(&text);
     let stage = if text.contains("Setting up") {
         "Setting up…"
     } else if text.contains("Unpacking") {
@@ -2329,6 +2354,7 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
     let mut stars: Vec<(i32, i32)> = Vec::new();
     let mut score = 0usize;
     let mut tick = 0usize;
+    let mut shown_pct = 0usize;
     let mut cancelled = false;
     let status;
     loop {
@@ -2392,15 +2418,21 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
             }
         });
 
-        let (pct, stage) = install_progress(&log_path);
+        let (reported, stage) = install_progress(&log_path);
         let elapsed = started.elapsed().as_secs();
+        // Realistic bar, same rules as the hub update: use the %/stage
+        // the log reports, creep slowly while it is quiet, and never
+        // loop or go backwards. 100% only when the job actually ends.
+        let estimated = (95.0 * (1.0 - (-(elapsed as f64) / 20.0).exp())) as usize;
+        shown_pct = monotonic(shown_pct, reported.unwrap_or(0).max(estimated));
+        if tick % 20 == 0 && shown_pct < 95 {
+            shown_pct += 1;
+        }
+        let pct = shown_pct;
         let bar_w = 40usize.min(cols.saturating_sub(20));
-        let filled = match pct {
-            Some(p) => bar_w * p / 100,
-            None => (tick / 2) % (bar_w + 1),
-        };
+        let filled = bar_w * pct / 100;
         let bar = format!("{}{}{}{}", colour_code("green"), "█".repeat(filled), DIM, "░".repeat(bar_w - filled));
-        let pct_text = pct.map(|p| format!(" {}%", p)).unwrap_or_default();
+        let pct_text = format!(" {}%", pct);
 
         let b = borders(&cfg.border_style);
         let bc = colour_code(&cfg.border_colour);
@@ -3179,4 +3211,33 @@ fn main() {
         draw(&mut stdout, &cfg, &tools, &apps, &state, &time, &date);
     }
     leave_screen(&mut stdout);
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::{git_progress, last_percent, monotonic};
+
+    #[test]
+    fn git_phases_map_onto_one_bar() {
+        assert_eq!(git_progress("Receiving objects:  50% (10/20)"), Some(40));
+        // Resolving starts after Receiving hits 100% — the bar must not
+        // fall back to near zero.
+        let log = "Receiving objects: 100% (20/20)\nResolving deltas:  10% (2/20)";
+        assert_eq!(git_progress(log), Some(72));
+        assert_eq!(git_progress("Resolving deltas: 100% (20/20)"), Some(99));
+        assert_eq!(git_progress("Already up to date."), None);
+    }
+
+    #[test]
+    fn bar_never_goes_backwards() {
+        assert_eq!(monotonic(72, 10), 72);
+        assert_eq!(monotonic(40, 55), 55);
+        assert_eq!(monotonic(0, 100), 99);
+    }
+
+    #[test]
+    fn last_percent_wins() {
+        assert_eq!(last_percent("Progress: [ 10%] then [ 57%]"), Some(57));
+        assert_eq!(last_percent("no numbers here"), None);
+    }
 }
