@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.10.3";
+const VERSION: &str = "2.10.4";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -2062,8 +2062,15 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
         Ok(f) => f,
         Err(e) => return format!("could not create install log: {}", e),
     };
-    let mut child = match Command::new("bash")
-        .args(["-lc", &command])
+    let mut cmd = Command::new("bash");
+    cmd.args(["-lc", &command]);
+    // Own process group, so cancelling kills apt and everything it spawned.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = match cmd
         .env("DEBIAN_FRONTEND", "noninteractive")
         .stdin(if password.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() })
         .stdout(log_file)
@@ -2095,6 +2102,7 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
     let mut stars: Vec<(i32, i32)> = Vec::new();
     let mut score = 0usize;
     let mut tick = 0usize;
+    let mut cancelled = false;
     let status;
     loop {
         match child.try_wait() {
@@ -2113,7 +2121,13 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
         if let Ok(n) = stdin.read(&mut buf) {
             if n > 0 {
                 let keys = &buf[..n];
-                if keys == b"\x1b[D" || keys == b"a" || keys == b"h" {
+                if keys == b"\x1b" || keys == b"\x03" {
+                    // Esc / Ctrl+C stops the install.
+                    cancelled = true;
+                    let pid = child.id();
+                    let _ = Command::new("kill").args(["-TERM", &format!("-{}", pid)]).status();
+                    let _ = child.kill();
+                } else if keys == b"\x1b[D" || keys == b"a" || keys == b"h" {
                     player_x -= 3;
                 } else if keys == b"\x1b[C" || keys == b"d" || keys == b"l" {
                     player_x += 3;
@@ -2169,7 +2183,7 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
         )));
         lines.push(row(format!("  {} {}{}  {}", bar, RESET, pct_text, stage)));
         lines.push(row(format!(
-            "  {}Catch the stars! ←/→ or a/d to move · score {}{}",
+            "  {}Catch the stars! ←/→ or a/d to move · Esc stops the install · score {}{}",
             DIM, score, RESET
         )));
         lines.push(row(String::new()));
@@ -2201,7 +2215,9 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
     }
     stty(&["raw", "-echo", "min", "0", "time", "10"]); // back to 1s ticks
 
-    if status.success() && verb == "Uninstalling" {
+    if cancelled {
+        format!("{} {} stopped — nothing was added to Home · mini-game score {}", app.name, verb.to_lowercase(), score)
+    } else if status.success() && verb == "Uninstalling" {
         let path = apps_conf_path();
         let existing = fs::read_to_string(&path).unwrap_or_default();
         let kept: Vec<&str> = existing.lines().filter(|l| {
