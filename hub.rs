@@ -23,7 +23,7 @@ fn install_escape_handler() {
     unsafe { signal(10, escape_handler as usize); } // SIGUSR1
 }
 
-const VERSION: &str = "3.1.2";
+const VERSION: &str = "3.1.3";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -678,7 +678,7 @@ fn load_custom(tools: &mut Vec<Tool>) {
             badge,
             author,
         };
-        if let Some(existing) = tools.iter_mut().find(|t| t.key == entry.key) {
+        if let Some(existing) = tools.iter_mut().find(|t| t.key == entry.key && t.cmd != "__exit") {
             *existing = entry;
         } else {
             tools.push(entry);
@@ -742,11 +742,11 @@ fn save_order_and_keys(tools: &[Tool]) {
 fn fix_key_clashes(cfg: &Config, tools: &mut Vec<Tool>) {
     // Control bar is Ctrl+letter, so plain letters belong to apps.
     // Only j/k movement is reserved.
-    let reserved = [b'j', b'k'];
+    let reserved = [b'j', b'k', b'q']; // q is Exit
     let mut used: Vec<u8> = Vec::new();
     let mut changed = false;
     for tool in tools.iter_mut() {
-        let own_key = tool.name == "Browser" && tool.key == cfg.browser_key;
+        let own_key = (tool.name == "Browser" && tool.key == cfg.browser_key) || tool.cmd == "__exit";
         if (!own_key && reserved.contains(&tool.key)) || used.contains(&tool.key) {
             for candidate in b"bdhilpvwxz0123456789;,.-=[]\\'`!@#$%^&*()_+{}|:<>?".iter() {
                 if !reserved.contains(candidate) && !used.contains(candidate) {
@@ -2328,7 +2328,7 @@ fn uninstall_command(app: &StoreApp) -> Option<String> {
 fn free_key(cfg: &Config, app: &StoreApp) -> u8 {
     // Control bar is Ctrl+letter, so plain letters belong to apps.
     // Only j/k movement is reserved.
-    let reserved = [b'j', b'k'];
+    let reserved = [b'j', b'k', b'q']; // q is Exit
     let taken: Vec<u8> = load_tools(cfg)
         .iter()
         .filter(|tool| tool.name != app.name)
@@ -2890,7 +2890,7 @@ fn main() {
                     state.assign_key = false;
                     if keys != b"\x1b" && n == 1 && keys[0] >= 0x21 && keys[0] < 0x7f {
                         let new_key = keys[0];
-                        let reserved = [b'j', b'k'];
+                        let reserved = [b'j', b'k', b'q']; // q is Exit
                         if reserved.contains(&new_key) {
                             state.status = format!("'{}' is reserved, pick another key", new_key as char);
                         } else if state.sel < tools.len() {
