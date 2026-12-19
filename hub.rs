@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.10.4";
+const VERSION: &str = "2.10.5";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -2047,10 +2047,13 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
             }
         }
     }
+    // sudo strips environment variables, so DEBIAN_FRONTEND must be set
+    // inside the sudo call or apt can stop and ask questions (e.g. which
+    // font hollywood wants) where nobody can see or answer them.
     let command = if password.is_some() {
-        job_command.replace("sudo ", "sudo -S -p '' ")
+        job_command.replace("sudo ", "sudo -S -p '' env DEBIAN_FRONTEND=noninteractive ")
     } else {
-        job_command.to_string()
+        job_command.replace("sudo ", "sudo env DEBIAN_FRONTEND=noninteractive ")
     };
     let _ = fs::create_dir_all(cache_dir());
     let log_path = cache_dir().join("install.log");
