@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "3.0.1";
+const VERSION: &str = "3.0.2";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -1577,6 +1577,7 @@ fn run_with_progress(
     title: &str,
     stage: &str,
     mut child: std::process::Child,
+    log_path: &PathBuf,
 ) -> std::process::ExitStatus {
     stty(&["raw", "-echo", "min", "0", "time", "1"]);
     let logo = load_logo();
@@ -1591,8 +1592,25 @@ fn run_with_progress(
         let bc = colour_code(&cfg.border_colour);
         let inner = cols.saturating_sub(2);
         let bar_w = 44usize.min(cols.saturating_sub(16));
-        // Indeterminate bar that fills and loops; stage text says what's happening.
-        let filled = (tick / 2) % (bar_w + 1);
+        // Realistic progress: use the actual % git reports in the log when
+        // there is one; otherwise estimate from elapsed time with a curve
+        // that approaches 95% and only reaches 100% when the job finishes.
+        // The bar never goes backwards.
+        let log_text = fs::read_to_string(log_path).unwrap_or_default();
+        let mut reported: Option<usize> = None;
+        for token in log_text.split(|c: char| !(c.is_ascii_digit() || c == '%')) {
+            if let Some(num) = token.strip_suffix('%') {
+                if let Ok(v) = num.parse::<usize>() {
+                    if v <= 100 {
+                        reported = Some(v);
+                    }
+                }
+            }
+        }
+        let elapsed = started.elapsed().as_secs_f64();
+        let estimated = (95.0 * (1.0 - (-elapsed / 6.0).exp())) as usize;
+        let pct = reported.unwrap_or(estimated).min(99);
+        let filled = bar_w * pct / 100;
         let bar = format!(
             "{}{}{}{}{}",
             colour_code("green"), "█".repeat(filled), DIM, "░".repeat(bar_w - filled), RESET
@@ -1605,7 +1623,7 @@ fn run_with_progress(
         art.push(format!("{}{}{}{}", colour_code(&cfg.title_colour), BOLD, title, RESET));
         art.push(String::new());
         art.push(bar);
-        art.push(format!("{}{} · {}s{}", DIM, stage, started.elapsed().as_secs(), RESET));
+        art.push(format!("{}{} · {}% · {}s{}", DIM, stage, pct, started.elapsed().as_secs(), RESET));
         let mut lines: Vec<String> = Vec::new();
         lines.push(format!("{}{}{}{}{}", bc, b.tl, b.h.repeat(inner), b.tr, RESET));
         let body = rows.saturating_sub(2);
@@ -1991,16 +2009,16 @@ fn refresh_repo(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin) ->
     };
     let child = if dir.join(".git").exists() {
         Command::new("git")
-            .args(["-C", &dir.display().to_string(), "pull", "--ff-only", "origin", &cfg.channel])
+            .args(["-C", &dir.display().to_string(), "pull", "--progress", "--ff-only", "origin", &cfg.channel])
             .stdout(log).stderr(log_err).spawn()
     } else {
         Command::new("git")
-            .args(["clone", "--depth", "1", "--branch", &cfg.channel, &cfg.repo_url, &dir.display().to_string()])
+            .args(["clone", "--progress", "--depth", "1", "--branch", &cfg.channel, &cfg.repo_url, &dir.display().to_string()])
             .stdout(log).stderr(log_err).spawn()
     };
     match child {
         Ok(c) => {
-            let status = run_with_progress(cfg, stdout, stdin, "Updating Legend Hub", "Fetching catalog from GitHub", c);
+            let status = run_with_progress(cfg, stdout, stdin, "Updating Legend Hub", "Fetching catalog from GitHub", c, &log_path);
             if status.success() {
                 "Catalog updated from GitHub ✓".into()
             } else {
@@ -2041,7 +2059,7 @@ fn self_update(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin) -> 
         .stdout(log).stderr(log_err).spawn();
     match child {
         Ok(c) => {
-            let status = run_with_progress(cfg, stdout, stdin, "Updating Legend Hub", "Building the new version", c);
+            let status = run_with_progress(cfg, stdout, stdin, "Updating Legend Hub", "Building the new version", c, &log_path);
             if status.success() {
                 if fs::rename(&tmp, &target).is_ok() {
                     let _ = Command::new(&target).status();
