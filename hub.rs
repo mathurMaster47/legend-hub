@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.9.2";
+const VERSION: &str = "2.9.3";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -1685,7 +1685,11 @@ fn leave_screen(stdout: &mut io::Stdout) {
 }
 
 fn run_cooked(stdout: &mut io::Stdout, cmd: &str, args: &[String], pause: bool) -> String {
-    leave_screen(stdout);
+    // Stay on the hub's alternate screen and clear it: apps open on a clean
+    // fullscreen page, never dumped into the shell scrollback ("the CLI place").
+    let _ = write!(stdout, "\x1b[?25h\x1b[2J\x1b[H");
+    let _ = stdout.flush();
+    stty(&["sane"]);
     let expanded = expand_home(cmd);
     let expanded_args: Vec<String> = args.iter().map(|a| expand_home(a).display().to_string()).collect();
     let status = Command::new(&expanded).args(&expanded_args).status();
