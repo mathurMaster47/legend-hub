@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.3.0";
+const VERSION: &str = "2.4.0";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -84,6 +84,9 @@ struct Config {
     splash_text: String,
     splash_colour: String,
     browser_key: u8,
+    edit_key: u8,
+    folders_key: u8,
+    browser_external_key: u8,
     browser_home: String,
     search_engine: String,
     theme: String,
@@ -129,6 +132,9 @@ impl Default for Config {
             splash_text: "legends never die...".into(),
             splash_colour: "yellow".into(),
             browser_key: b'o',
+            edit_key: b'e',
+            folders_key: b'f',
+            browser_external_key: b'x',
             browser_home: "https://html.duckduckgo.com/html/".into(),
             search_engine: "https://html.duckduckgo.com/html/?q=".into(),
             theme: "legend".into(),
@@ -219,6 +225,9 @@ fn load_config() -> Config {
             "splash_text" => c.splash_text = v.into(),
             "splash_colour" => c.splash_colour = v.into(),
             "browser_key" => c.browser_key = v.as_bytes().first().copied().unwrap_or(b'o'),
+            "edit_key" => c.edit_key = v.as_bytes().first().copied().unwrap_or(b'e'),
+            "folders_key" => c.folders_key = v.as_bytes().first().copied().unwrap_or(b'f'),
+            "browser_external_key" => c.browser_external_key = v.as_bytes().first().copied().unwrap_or(b'x'),
             "browser_home" => c.browser_home = v.into(),
             "search_engine" => c.search_engine = v.into(),
             "theme" => c.theme = v.into(),
@@ -323,6 +332,9 @@ splash_colour = yellow
 
 # Built-in text browser
 browser_key = o
+edit_key = e
+folders_key = f
+browser_external_key = x
 browser_home = https://html.duckduckgo.com/html/
 search_engine = https://html.duckduckgo.com/html/?q=
 
@@ -419,7 +431,7 @@ fn load_custom(tools: &mut Vec<Tool>) {
 fn order_conf_path() -> PathBuf { config_dir().join("order.conf") }
 fn keys_conf_path() -> PathBuf { config_dir().join("keys.conf") }
 
-/// Reorder + custom keys chosen in the hub's edit mode (press E on Home).
+/// Reorder + custom keys chosen in the hub's edit mode (press e on Home by default).
 /// Saved by app name so they survive catalog updates, no config editing needed.
 fn apply_order_and_keys(tools: &mut Vec<Tool>) {
     if let Ok(text) = fs::read_to_string(keys_conf_path()) {
@@ -1015,7 +1027,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
             }
             right_col.push(String::new());
             right_col.push(format!("{}Text browser: no JS,{}", DIM, RESET));
-            right_col.push(format!("{}no images. O opens{}", DIM, RESET));
+            right_col.push(format!("{}no images. {} opens{}", DIM, cfg.browser_external_key as char, RESET));
             right_col.push(format!("{}the page in Chrome.{}", DIM, RESET));
         }
         Screen::Folders => {
@@ -1099,15 +1111,15 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
     } else if cfg.show_footer {
         let help = match state.screen {
             Screen::Home => format!(
-                "↑↓/jk move · Enter open · letter jumps · {} Store · E reorder/keys · F folders · ^T theme · {} update · {} search · ^G config · {} quit",
-                cfg.store_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
+                "↑↓/jk move · Enter open · letter jumps · {} Store · {} reorder/keys · {} folders · ^T theme · ^L logo · {} update · {} search · ^G config · {} quit",
+                cfg.store_key as char, cfg.edit_key as char, cfg.folders_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
             ),
             Screen::Folders => format!(
                 "↑↓/jk move · Enter open folder · Space use this folder · i type path · ~ home · q/Esc Home"
             ),
             Screen::Browser => format!(
-                "↑↓/jk scroll · {} address/search · 1-9 follow link · b back · O open in Chrome · Tab Home · {} quit",
-                cfg.browser_key as char, cfg.quit_key as char
+                "↑↓/jk scroll · {} address/search · 1-9 follow link · b back · {} open in Chrome · Tab Home · {} quit",
+                cfg.browser_key as char, cfg.browser_external_key as char, cfg.quit_key as char
             ),
             Screen::Store => format!(
                 "←→/hl category · ↑↓/jk move · Enter install/open · d remove from Home · {} refresh · {} search · Tab Home · {} quit",
@@ -1127,6 +1139,90 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
 }
 
 
+
+fn logo_path() -> PathBuf { config_dir().join("logo.txt") }
+
+const DEFAULT_LOGO: &str = "\
+        ♛
+   L E G E N D
+      H U B
+";
+
+fn load_logo() -> Vec<String> {
+    if let Ok(text) = fs::read_to_string(logo_path()) {
+        let lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
+        if lines.iter().any(|l| !l.trim().is_empty()) {
+            return lines;
+        }
+    }
+    DEFAULT_LOGO.lines().map(|l| l.to_string()).collect()
+}
+
+/// Fullscreen logo + progress bar while a background job runs. No CLI shown.
+fn run_with_progress(
+    cfg: &Config,
+    stdout: &mut io::Stdout,
+    stdin: &mut io::Stdin,
+    title: &str,
+    stage: &str,
+    mut child: std::process::Child,
+) -> std::process::ExitStatus {
+    stty(&["raw", "-echo", "min", "0", "time", "1"]);
+    let logo = load_logo();
+    let started = std::time::Instant::now();
+    let mut tick = 0usize;
+    let status = loop {
+        let mut buf = [0u8; 8];
+        let _ = stdin.read(&mut buf); // swallow keys, 0.1s tick
+        tick += 1;
+        let (rows, cols) = term_size();
+        let b = borders(&cfg.border_style);
+        let bc = colour_code(&cfg.border_colour);
+        let inner = cols.saturating_sub(2);
+        let bar_w = 44usize.min(cols.saturating_sub(16));
+        // Indeterminate bar that fills and loops; stage text says what's happening.
+        let filled = (tick / 2) % (bar_w + 1);
+        let bar = format!(
+            "{}{}{}{}{}",
+            colour_code("green"), "█".repeat(filled), DIM, "░".repeat(bar_w - filled), RESET
+        );
+        let mut art: Vec<String> = Vec::new();
+        for line in &logo {
+            art.push(format!("{}{}{}{}", colour_code(&cfg.splash_colour), BOLD, line, RESET));
+        }
+        art.push(String::new());
+        art.push(format!("{}{}{}{}", colour_code(&cfg.title_colour), BOLD, title, RESET));
+        art.push(String::new());
+        art.push(bar);
+        art.push(format!("{}{} · {}s{}", DIM, stage, started.elapsed().as_secs(), RESET));
+        let mut lines: Vec<String> = Vec::new();
+        lines.push(format!("{}{}{}{}{}", bc, b.tl, b.h.repeat(inner), b.tr, RESET));
+        let body = rows.saturating_sub(2);
+        let top = body.saturating_sub(art.len()) / 2;
+        for i in 0..body {
+            let content = if i >= top && i < top + art.len() {
+                let a = &art[i - top];
+                let left = inner.saturating_sub(visible_len(a)) / 2;
+                format!("{}{}", " ".repeat(left), a)
+            } else {
+                String::new()
+            };
+            lines.push(format!("{}{}{}{}{}{}", bc, b.v, RESET, pad_to(content, inner), bc, b.v.to_string() + RESET));
+        }
+        lines.push(format!("{}{}{}{}{}", bc, b.bl, b.h.repeat(inner), b.br, RESET));
+        lines.truncate(rows);
+        let _ = write!(stdout, "\x1b[H{}", lines.join("\r\n"));
+        let _ = stdout.flush();
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) => {}
+            Err(_) => break child.wait().unwrap_or_else(|_| std::process::exit(1)),
+        }
+    };
+    stty(&["raw", "-echo", "min", "0", "time", "10"]);
+    status
+}
+
 fn render_splash(cfg: &Config) -> String {
     let (rows, cols) = term_size();
     let b = borders(&cfg.border_style);
@@ -1134,18 +1230,16 @@ fn render_splash(cfg: &Config) -> String {
     let inner = cols.saturating_sub(2);
     let sc = colour_code(&cfg.splash_colour);
     // Crown, title spaced out, tagline, version — all centred.
-    let title_spaced: String = cfg.title.chars().flat_map(|c| [c, ' ']).collect();
-    let art: Vec<String> = vec![
-        format!("{}{}{}", sc, '\u{f521}', RESET),
-        String::new(),
-        format!("{}{}{}{}{}", sc, BOLD, UNDERLINE, title_spaced.trim_end(), RESET),
-        String::new(),
-        format!("{}{}{}", DIM, cfg.splash_text, RESET),
-        String::new(),
-        format!("{}v{} · channel {}{}", DIM, VERSION, cfg.channel, RESET),
-        String::new(),
-        format!("{}press any key{}", DIM, RESET),
-    ];
+    let mut art: Vec<String> = load_logo()
+        .iter()
+        .map(|line| format!("{}{}{}{}", sc, BOLD, line, RESET))
+        .collect();
+    art.push(String::new());
+    art.push(format!("{}{}{}", DIM, cfg.splash_text, RESET));
+    art.push(String::new());
+    art.push(format!("{}v{} · channel {}{}", DIM, VERSION, cfg.channel, RESET));
+    art.push(String::new());
+    art.push(format!("{}press any key{}", DIM, RESET));
     let mut lines: Vec<String> = Vec::new();
     lines.push(format!("{}{}{}{}{}", bc, b.tl, b.h.repeat(inner), b.tr, RESET));
     let body = rows.saturating_sub(2);
@@ -1462,25 +1556,40 @@ fn edit_file(cfg: &Config, stdout: &mut io::Stdout, path: &PathBuf, seed: &str) 
 }
 
 /// Clone or pull the store/update repo. Returns a status message.
-fn refresh_repo(cfg: &Config, _stdout: &mut io::Stdout, _quiet: bool) -> String {
-    // Git runs silently in the background — no CLI is shown.
+fn refresh_repo(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin) -> String {
+    // Git runs behind the logo + progress bar — no CLI is shown.
     if !which("git") {
         return "git is not installed, using the built-in catalog".into();
     }
     let dir = repo_dir();
     let _ = fs::create_dir_all(cache_dir());
-    let output = if dir.join(".git").exists() {
+    let log_path = cache_dir().join("update.log");
+    let log = match fs::File::create(&log_path) {
+        Ok(f) => f,
+        Err(e) => return format!("could not create update log: {}", e),
+    };
+    let log_err = match log.try_clone() {
+        Ok(f) => f,
+        Err(e) => return format!("could not create update log: {}", e),
+    };
+    let child = if dir.join(".git").exists() {
         Command::new("git")
             .args(["-C", &dir.display().to_string(), "pull", "--ff-only", "origin", &cfg.channel])
-            .output()
+            .stdout(log).stderr(log_err).spawn()
     } else {
         Command::new("git")
             .args(["clone", "--depth", "1", "--branch", &cfg.channel, &cfg.repo_url, &dir.display().to_string()])
-            .output()
+            .stdout(log).stderr(log_err).spawn()
     };
-    match output {
-        Ok(o) if o.status.success() => "Catalog updated from GitHub ✓".into(),
-        Ok(_) => "Could not update (offline?), using cached catalog".into(),
+    match child {
+        Ok(c) => {
+            let status = run_with_progress(cfg, stdout, stdin, "Updating Legend Hub", "Fetching catalog from GitHub", c);
+            if status.success() {
+                "Catalog updated from GitHub ✓".into()
+            } else {
+                "Could not update (offline?), using cached catalog".into()
+            }
+        }
         Err(e) => format!("git failed: {}", e),
     }
 }
@@ -1490,7 +1599,7 @@ fn repo_version() -> Option<String> {
 }
 
 /// Build the repo's hub.rs over the installed binary, then restart.
-fn self_update(cfg: &Config, _stdout: &mut io::Stdout) -> String {
+fn self_update(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin) -> String {
     let src = repo_dir().join("hub.rs");
     if !src.exists() {
         return "No hub.rs in the repo yet — nothing to update to".into();
@@ -1500,23 +1609,31 @@ fn self_update(cfg: &Config, _stdout: &mut io::Stdout) -> String {
     }
     let target = expand_home(&cfg.binary_path);
     let tmp = target.with_extension("new");
-    // Build silently — no CLI shown. Log kept for the Shell if needed.
-    let output = Command::new("rustc")
+    let _ = fs::create_dir_all(cache_dir());
+    let log_path = cache_dir().join("update.log");
+    let log = match fs::File::create(&log_path) {
+        Ok(f) => f,
+        Err(e) => return format!("could not create update log: {}", e),
+    };
+    let log_err = match log.try_clone() {
+        Ok(f) => f,
+        Err(e) => return format!("could not create update log: {}", e),
+    };
+    let child = Command::new("rustc")
         .args(["-O", "-C", "strip=symbols", &src.display().to_string(), "-o", &tmp.display().to_string()])
-        .output();
-    match output {
-        Ok(o) if o.status.success() => {
-            let _ = fs::write(cache_dir().join("update.log"), &o.stderr);
-            if fs::rename(&tmp, &target).is_ok() {
-                let _ = Command::new(&target).status();
-                std::process::exit(0);
+        .stdout(log).stderr(log_err).spawn();
+    match child {
+        Ok(c) => {
+            let status = run_with_progress(cfg, stdout, stdin, "Updating Legend Hub", "Building the new version", c);
+            if status.success() {
+                if fs::rename(&tmp, &target).is_ok() {
+                    let _ = Command::new(&target).status();
+                    std::process::exit(0);
+                }
+                "Built the update but could not replace the binary".into()
+            } else {
+                "Update build failed, still on the old version (log in ~/.local/share/legend-hub/update.log)".into()
             }
-            "Built the update but could not replace the binary".into()
-        }
-        Ok(o) => {
-            let _ = fs::create_dir_all(cache_dir());
-            let _ = fs::write(cache_dir().join("update.log"), &o.stderr);
-            "Update build failed, still on the old version (log in ~/.local/share/legend-hub/update.log)".into()
         }
         Err(e) => format!("could not run rustc: {}", e),
     }
@@ -1828,7 +1945,7 @@ fn main() {
     enter_screen(&mut stdout);
     show_splash(&cfg, &mut stdout, &mut stdin);
     if cfg.update_on_start {
-        state.status = refresh_repo(&cfg, &mut stdout, true);
+        state.status = refresh_repo(&cfg, &mut stdout, &mut stdin);
         apps = load_catalog();
     }
     let (mut time, mut date) = clock(&cfg);
@@ -1866,7 +1983,7 @@ fn main() {
                         tools = load_tools(&cfg);
                     }
                     Some(ConfirmAction::SelfUpdate) => {
-                        state.status = self_update(&cfg, &mut stdout);
+                        state.status = self_update(&cfg, &mut stdout, &mut stdin);
                     }
                     None => {}
                 }
@@ -2023,7 +2140,7 @@ fn main() {
                     state.assign_key = false;
                     if keys != b"\x1b" && n == 1 && keys[0] >= 0x21 && keys[0] < 0x7f {
                         let new_key = keys[0];
-                        let reserved = [cfg.quit_key, cfg.store_key, cfg.update_key, cfg.search_key, b'j', b'k', b'E'];
+                        let reserved = [cfg.quit_key, cfg.store_key, cfg.update_key, cfg.search_key, cfg.edit_key, cfg.folders_key, b'j', b'k'];
                         if reserved.contains(&new_key) {
                             state.status = format!("'{}' is reserved, pick another key", new_key as char);
                         } else if state.sel < tools.len() {
@@ -2040,7 +2157,7 @@ fn main() {
                     }
                 } else if state.edit_mode {
                     match keys {
-                        b"\x1b" | b"E" | b"\r" | b"\n" => {
+                        b"\x1b" | b"\r" | b"\n" => {
                             state.edit_mode = false;
                             save_order_and_keys(&tools);
                             state.status = "Order and keys saved ✓".into();
@@ -2072,7 +2189,7 @@ fn main() {
                         b"c" => state.assign_key = true,
                         _ => {}
                     }
-                } else if keys == b"E" {
+                } else if keys == [cfg.edit_key] {
                     state.edit_mode = true;
                     state.search = None;
                     state.status = "Edit mode: [ ] move, c change key".into();
@@ -2092,11 +2209,11 @@ fn main() {
                     state.screen = Screen::Store;
                     state.store_sel = 0;
                     if cfg.update_store_on_open {
-                        state.status = refresh_repo(&cfg, &mut stdout, true);
+                        state.status = refresh_repo(&cfg, &mut stdout, &mut stdin);
                         apps = load_catalog();
                     }
                 } else if keys == [cfg.update_key] {
-                    state.status = refresh_repo(&cfg, &mut stdout, false);
+                    state.status = refresh_repo(&cfg, &mut stdout, &mut stdin);
                     apps = load_catalog();
                     if let Some(v) = repo_version() {
                         if v != VERSION {
@@ -2128,6 +2245,16 @@ fn main() {
                     if state.status.is_empty() {
                         state.status = "Config reloaded ✓".into();
                     }
+                } else if keys == b"\x0c" {
+                    // Ctrl+L: design your ASCII logo, then preview the splash.
+                    state.status = edit_file(&cfg, &mut stdout, &logo_path(), DEFAULT_LOGO);
+                    let mut preview = cfg.clone();
+                    preview.show_splash = true;
+                    preview.splash_seconds = 0;
+                    show_splash(&preview, &mut stdout, &mut stdin);
+                    if state.status.is_empty() {
+                        state.status = "Logo saved ✓".into();
+                    }
                 } else if keys == b"\x14" {
                     // Ctrl+T: cycle theme, saved automatically.
                     let idx = THEMES.iter().position(|t| *t == cfg.theme).unwrap_or(0);
@@ -2135,7 +2262,7 @@ fn main() {
                     apply_theme(&mut cfg);
                     save_theme(&cfg.theme);
                     state.status = format!("Theme: {} ✓", cfg.theme);
-                } else if keys == b"F" {
+                } else if keys == [cfg.folders_key] {
                     state.screen = Screen::Folders;
                     state.folder_sel = 0;
                 } else if keys == b"\r" || keys == b"\n" {
@@ -2196,7 +2323,7 @@ fn main() {
                     // q in the Store goes Home — it must not close the whole hub.
                     state.screen = Screen::Home;
                 } else if keys == [cfg.update_key] {
-                    state.status = refresh_repo(&cfg, &mut stdout, false);
+                    state.status = refresh_repo(&cfg, &mut stdout, &mut stdin);
                     apps = load_catalog();
                     state.store_sel = 0;
                 } else if keys == [cfg.search_key] {
@@ -2265,7 +2392,7 @@ fn main() {
                     state.screen = Screen::Home;
                 } else if keys == [cfg.browser_key] {
                     state.browser_input = Some(String::new());
-                } else if keys == b"O" {
+                } else if keys == [cfg.browser_external_key] {
                     // Open current page in the real browser (ChromeOS Chrome via xdg-open).
                     if !state.browser_url.is_empty() {
                         let opener = first_of(&["garcon-url-handler", "xdg-open"]);
