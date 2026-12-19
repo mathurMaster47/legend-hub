@@ -34,7 +34,7 @@ Games | 1 | nsnake | snake in the terminal | nsnake | sudo apt install -y nsnake
 
 Apps by unknown/community developers must end their catalog line with
 `| community:YourName`. **The author name is required — anonymous apps are
-not accepted.** Community apps carry a yellow **⚠ NOT VERIFIED · by YourName**
+not accepted.** Community apps carry a orange **⚠ NOT VERIFIED · by YourName**
 badge in the Store and on Home, with this disclaimer shown before install:
 
 > Community app by YourName. Not verified by Legend Hub.
