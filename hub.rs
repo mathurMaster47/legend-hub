@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.9.4";
+const VERSION: &str = "2.9.5";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -603,7 +603,8 @@ fn fix_key_clashes(cfg: &Config, tools: &mut Vec<Tool>) {
     let mut used: Vec<u8> = Vec::new();
     let mut changed = false;
     for tool in tools.iter_mut() {
-        if reserved.contains(&tool.key) || used.contains(&tool.key) {
+        let own_key = tool.name == "Browser" && tool.key == cfg.browser_key;
+        if (!own_key && reserved.contains(&tool.key)) || used.contains(&tool.key) {
             for candidate in b"bdhilpvwxz0123456789;,.-=[]\\'`!@#$%^&*()_+{}|:<>?".iter() {
                 if !reserved.contains(candidate) && !used.contains(candidate) {
                     tool.key = *candidate;
