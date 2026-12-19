@@ -25,15 +25,15 @@ If `rustc` is not found: `source ~/.cargo/env`, or install Rust with
 
 - `↑`/`↓` or `j`/`k` move · `Enter` open · letter keys jump straight to an app
 - `t` or `Tab` — Store / back Home
-- In the Store: `←`/`→` or `h`/`l` change category, `Enter` installs (or opens it if installed), `d` removes it from Home
+- In the Store: `←`/`→` or `h`/`l` change category, `Enter` installs (or opens it if installed), `r` updates an installed app to the latest version (no uninstall first), `d` removes it from Home, `x` uninstalls it
 - `u` — update catalog from this repo; if a new hub version is here, it
   offers to build and restart into it (the `channel` in config picks the
   branch, a bit like Debian trixie vs stable)
 - `/` search · `Esc` clears the filter
-- `F` — go to a different folder (browse or type a path); Shell, Ranger and Git then run from there, so Git works in any repo
-- `Ctrl+T opens the theme menu: pick a preset (legend, matrix, sunset, ocean, mono, royal) or choose your own background, primary and secondary colours with a live preview. Enter saves, Esc cancels.
-- `o` — built-in text browser: type an address or search, `1`-`9` follow links, `b` back, `O` opens the page in Chrome
-- `E` — reorder apps and change their keys right in the hub (`[ ]` move, `c` new key), saved automatically, no config file needed
+- `f` — go to a different folder (browse or type a path); Shell, Ranger and Git then run from there, so Git works in any repo
+- `Ctrl+Y opens the theme menu: pick a preset (legend, matrix, sunset, ocean, mono, royal) or choose your own background, primary and secondary colours with a live preview. Enter saves, Esc cancels.
+- `o` — built-in text browser: type an address or search, `1`-`9` follow links, `b` back, `x` opens the page in Chrome
+- `e` — reorder apps and change their keys right in the hub (`[ ]` move, `c` new key), saved automatically, no config file needed
 - `Ctrl+E` — add your own apps (`~/.config/legend-hub/apps.conf`)
 - `Ctrl+G` — configure everything (`~/.config/legend-hub/hub.conf`)
 - `q` quit (only from Home — in Store/Browser, `q` goes back Home)
@@ -71,6 +71,6 @@ width, what to show/hide, key bindings, repo URL and channel, editor,
 weather cache, binary path. See `hub.conf.example`. Changes apply as soon
 as you save and exit the editor inside the hub.
 
-In the Store, `d` removes an app from Home (package kept) and `x` uninstalls the package itself, quietly behind the progress bar and mini-game.
+In the Store, `r` updates an installed app in place (configurable as `app_update_key`), `d` removes an app from Home (package kept) and `x` uninstalls it — for made-for-Legend-Hub apps that removes their script — quietly behind the progress bar and mini-game.
 
 No Nerd Font? Set `icon_mode = ascii` in hub.conf (or press Ctrl+N in the hub to cycle nerd / ascii / none) and the whole hub uses plain ASCII, so it works in the ChromeOS Terminal too.

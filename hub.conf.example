@@ -39,7 +39,9 @@ binary_path = ~/hub
 quit_key = q
 store_key = t
 update_key = u
-search_key = /
+# In the Store, update/reinstall the selected installed app
+app_update_key = r
+search_key = s
 
 # Splash screen on startup (0 seconds = wait for a keypress)
 show_splash = true
@@ -52,5 +54,5 @@ browser_key = o
 browser_home = https://html.duckduckgo.com/html/
 search_engine = https://html.duckduckgo.com/html/?q=
 
-# Theme: legend, matrix, sunset, ocean, mono, royal (Ctrl+T cycles in the hub)
+# Theme: legend, matrix, sunset, ocean, mono, royal (Ctrl+Y cycles in the hub)
 theme = legend

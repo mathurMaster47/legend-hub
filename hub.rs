@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.9.5";
+const VERSION: &str = "2.10.0";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -208,13 +208,13 @@ impl Default for Config {
             quit_key: b'q',
             store_key: b't',
             update_key: b'u',
-            search_key: b'/',
+            search_key: b's',
             show_splash: true,
             splash_seconds: 2,
             splash_text: "legends never die...".into(),
             splash_colour: "yellow".into(),
             browser_key: b'o',
-            edit_key: b'e',
+            edit_key: b'r',
             folders_key: b'f',
             browser_external_key: b'x',
             app_update_key: b'r',
@@ -306,13 +306,13 @@ fn load_config() -> Config {
             "quit_key" => c.quit_key = v.as_bytes().first().copied().unwrap_or(b'q'),
             "store_key" => c.store_key = v.as_bytes().first().copied().unwrap_or(b't'),
             "update_key" => c.update_key = v.as_bytes().first().copied().unwrap_or(b'u'),
-            "search_key" => c.search_key = v.as_bytes().first().copied().unwrap_or(b'/'),
+            "search_key" => c.search_key = v.as_bytes().first().copied().unwrap_or(b's'),
             "show_splash" => c.show_splash = parse_bool(v, c.show_splash),
             "splash_seconds" => c.splash_seconds = v.parse().unwrap_or(c.splash_seconds).min(30),
             "splash_text" => c.splash_text = v.into(),
             "splash_colour" => c.splash_colour = v.into(),
             "browser_key" => c.browser_key = v.as_bytes().first().copied().unwrap_or(b'o'),
-            "edit_key" => c.edit_key = v.as_bytes().first().copied().unwrap_or(b'e'),
+            "edit_key" => c.edit_key = v.as_bytes().first().copied().unwrap_or(b'r'),
             "folders_key" => c.folders_key = v.as_bytes().first().copied().unwrap_or(b'f'),
             "browser_external_key" => c.browser_external_key = v.as_bytes().first().copied().unwrap_or(b'x'),
             "app_update_key" => c.app_update_key = v.as_bytes().first().copied().unwrap_or(b'r'),
@@ -428,7 +428,7 @@ binary_path = ~/hub
 quit_key = q
 store_key = t
 update_key = u
-search_key = /
+search_key = s
 
 # Splash screen on startup (0 seconds = wait for a keypress)
 show_splash = true
@@ -438,7 +438,7 @@ splash_colour = yellow
 
 # Built-in text browser
 browser_key = o
-edit_key = e
+edit_key = r
 folders_key = f
 browser_external_key = x
 # In the Store, update/reinstall the selected installed app (no uninstall first)
@@ -446,7 +446,7 @@ app_update_key = r
 browser_home = https://html.duckduckgo.com/html/
 search_engine = https://html.duckduckgo.com/html/?q=
 
-# Theme menu: Ctrl+T — presets, or your own background/primary/secondary
+# Theme menu: Ctrl+Y — presets, or your own background/primary/secondary
 theme = legend
 background_colour = black
 primary_colour = yellow
@@ -596,10 +596,9 @@ fn save_order_and_keys(tools: &[Tool]) {
 /// duplicates) to a free key automatically and save, so the control bar
 /// always wins.
 fn fix_key_clashes(cfg: &Config, tools: &mut Vec<Tool>) {
-    let reserved = [
-        cfg.quit_key, cfg.store_key, cfg.update_key, cfg.search_key,
-        cfg.edit_key, cfg.folders_key, cfg.browser_key, b'j', b'k',
-    ];
+    // Control bar is Ctrl+letter, so plain letters belong to apps.
+    // Only j/k movement is reserved.
+    let reserved = [b'j', b'k'];
     let mut used: Vec<u8> = Vec::new();
     let mut changed = false;
     for tool in tools.iter_mut() {
@@ -673,7 +672,7 @@ impl StoreApp {
 }
 
 // Seed catalog used until the repo is cloned; the repo copy then wins.
-const SEED_CATALOG: &str = "Games | 1 | nsnake | snake in the terminal | nsnake | sudo apt install -y nsnake | f11b | green | false\nGames | 2 | Bastet | tetris, but evil | bastet | sudo apt install -y bastet | f11b | magenta | false\nGames | 3 | Greed | eat numbers, don't trap yourself | greed | sudo apt install -y greed | f11b | yellow | false\nGames | 4 | Moon Buggy | jump the craters | moon-buggy | sudo apt install -y moon-buggy | f135 | cyan | false\nGames | 5 | Pacman | console pacman | pacman4console | sudo apt install -y pacman4console | f11b | yellow | false\nGames | 6 | Nudoku | sudoku | nudoku | sudo apt install -y nudoku | f11b | white | false\nGames | 7 | Vitetris | clean tetris | vitetris | sudo apt install -y vitetris | f11b | red | false\nFiles | ` | fzf | fuzzy finder for everything | fzf | sudo apt install -y fzf | f002 | cyan | false\nFiles | d | ncdu | find what ate your disk | ncdu | sudo apt install -y ncdu | f07b | orange | false\nFiles | l | lf | fast file manager | lf | sudo apt install -y lf | f07b | green | false\nFiles | ] | tree | folder tree view | tree | sudo apt install -y tree | f07b | white | true\nInternet | w | Newsboat | RSS reader | newsboat | sudo apt install -y newsboat | f09e | orange | false\nInternet | b | w3m | web browser in terminal | w3m | sudo apt install -y w3m | f268 | cyan | false\nInternet | y | Browsh | real Firefox browser in terminal, JS+images | browsh | sudo apt install -y firefox-esr && curl -L -o /tmp/browsh.deb https://github.com/browsh-org/browsh/releases/download/v1.8.2/browsh_1.8.2_linux_amd64.deb && sudo apt install -y /tmp/browsh.deb | f268 | orange | false\nInternet | i | HTTPie | friendly HTTP client | http | sudo apt install -y httpie | f0c2 | green | true\nMusic | a | cmus | music player | cmus | sudo apt install -y cmus | f001 | green | false\nMusic | v | mpv | play anything | mpv | sudo apt install -y mpv | f04b | magenta | false\nMusic | g | cava | audio visualiser | cava | sudo apt install -y cava | f001 | cyan | false\nSystem | ' | btop | beautiful system monitor | btop | sudo apt install -y btop | f201 | magenta | false\nSystem | \\ | htop | classic system monitor | htop | sudo apt install -y htop | f201 | green | false\nSystem | p | fastfetch | system info, fast | fastfetch | sudo apt install -y fastfetch | f17c | cyan | true\nDev | r | lazygit | git UI | lazygit | sudo apt install -y lazygit | f09b | orange | false\nDev | s | jq | JSON wrangler | jq | sudo apt install -y jq | f121 | yellow | true\nDev | ! | micro | modern editor | micro | sudo apt install -y micro | f044 | cyan | false\nDev | @ | helix | modal editor | hx | sudo apt install -y helix | f044 | magenta | false\nFun | x | cmatrix | matrix rain | cmatrix | sudo apt install -y cmatrix | f120 | green | false\nFun | 8 | sl | steam train typo joke | sl | sudo apt install -y sl | f238 | white | false\nFun | # | cowsay | cow says things | cowsay legend | sudo apt install -y cowsay | f0c8 | yellow | true\nFun | z | figlet | big ASCII text | figlet LEGEND | sudo apt install -y figlet | f031 | orange | true\nChat | h | WeeChat | IRC client | weechat | sudo apt install -y weechat | f086 | cyan | false\nChat | 9 | irssi | IRC client | irssi | sudo apt install -y irssi | f086 | white | false\nProductivity | m | Focus Timer | pomodoro timer, made for Legend Hub | ~/.local/bin/legend-focus | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-focus -o ~/.local/bin/legend-focus && chmod +x ~/.local/bin/legend-focus | f017 | red | false | legend\nProductivity | n | Typing Test | how fast are your fingers, made for Legend Hub | ~/.local/bin/legend-typing | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-typing -o ~/.local/bin/legend-typing && chmod +x ~/.local/bin/legend-typing | f11c | cyan | false | legend\nProductivity | c | Quick Notes | tiny notes, made for Legend Hub | ~/.local/bin/legend-notes | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-notes -o ~/.local/bin/legend-notes && chmod +x ~/.local/bin/legend-notes | f249 | yellow | false | legend\nProductivity | 0 | Weather | Hounslow weather, made for Legend Hub | ~/.local/bin/legend-weather | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-weather -o ~/.local/bin/legend-weather && chmod +x ~/.local/bin/legend-weather | f0c2 | blue | false | legend\nFun | ; | tty-clock | big terminal clock | tty-clock | sudo apt install -y tty-clock | f017 | green | false\nFun | , | Asciiquarium | fish tank in your terminal | asciiquarium | sudo apt install -y asciiquarium | f0c2 | cyan | false\nFun | . | Nyan Cat | nyan nyan nyan | nyancat | sudo apt install -y nyancat | f005 | magenta | false\nProductivity | $ | Calcurse | calendar and todo | calcurse | sudo apt install -y calcurse | f073 | orange | false\nProductivity | - | Taskwarrior | serious todo list | task | sudo apt install -y taskwarrior | f0ae | white | true\nDev | = | Tig | git history browser | tig | sudo apt install -y tig | f09b | green | false\nFiles | [ | Legend Images | real images in the terminal, made for Legend Hub | ~/.local/bin/legend-images | sudo apt install -y chafa && mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-images -o ~/.local/bin/legend-images && chmod +x ~/.local/bin/legend-images | f03e | magenta | false | legend\n";
+const SEED_CATALOG: &str = "Games | 1 | nsnake | snake in the terminal | nsnake | sudo apt install -y nsnake | f11b | green | false\nGames | 2 | Bastet | tetris, but evil | bastet | sudo apt install -y bastet | f11b | magenta | false\nGames | 3 | Greed | eat numbers, don't trap yourself | greed | sudo apt install -y greed | f11b | yellow | false\nGames | 4 | Moon Buggy | jump the craters | moon-buggy | sudo apt install -y moon-buggy | f135 | cyan | false\nGames | 5 | Pacman | console pacman | pacman4console | sudo apt install -y pacman4console | f11b | yellow | false\nGames | 6 | Nudoku | sudoku | nudoku | sudo apt install -y nudoku | f11b | white | false\nGames | 7 | Vitetris | clean tetris | vitetris | sudo apt install -y vitetris | f11b | red | false\nFiles | f | fzf | fuzzy finder for everything | fzf | sudo apt install -y fzf | f002 | cyan | false\nFiles | d | ncdu | find what ate your disk | ncdu | sudo apt install -y ncdu | f07b | orange | false\nFiles | l | lf | fast file manager | lf | sudo apt install -y lf | f07b | green | false\nFiles | e | tree | folder tree view | tree | sudo apt install -y tree | f07b | white | true\nInternet | w | Newsboat | RSS reader | newsboat | sudo apt install -y newsboat | f09e | orange | false\nInternet | b | w3m | web browser in terminal | w3m | sudo apt install -y w3m | f268 | cyan | false\nInternet | y | Browsh | real Firefox browser in terminal, JS+images | browsh | sudo apt install -y firefox-esr && curl -L -o /tmp/browsh.deb https://github.com/browsh-org/browsh/releases/download/v1.8.2/browsh_1.8.2_linux_amd64.deb && sudo apt install -y /tmp/browsh.deb | f268 | orange | false\nInternet | i | HTTPie | friendly HTTP client | http | sudo apt install -y httpie | f0c2 | green | true\nMusic | a | cmus | music player | cmus | sudo apt install -y cmus | f001 | green | false\nMusic | v | mpv | play anything | mpv | sudo apt install -y mpv | f04b | magenta | false\nMusic | g | cava | audio visualiser | cava | sudo apt install -y cava | f001 | cyan | false\nSystem | ' | btop | beautiful system monitor | btop | sudo apt install -y btop | f201 | magenta | false\nSystem | \\ | htop | classic system monitor | htop | sudo apt install -y htop | f201 | green | false\nSystem | p | fastfetch | system info, fast | fastfetch | sudo apt install -y fastfetch | f17c | cyan | true\nDev | r | lazygit | git UI | lazygit | sudo apt install -y lazygit | f09b | orange | false\nDev | s | jq | JSON wrangler | jq | sudo apt install -y jq | f121 | yellow | true\nDev | t | micro | modern editor | micro | sudo apt install -y micro | f044 | cyan | false\nDev | u | helix | modal editor | hx | sudo apt install -y helix | f044 | magenta | false\nFun | x | cmatrix | matrix rain | cmatrix | sudo apt install -y cmatrix | f120 | green | false\nFun | 8 | sl | steam train typo joke | sl | sudo apt install -y sl | f238 | white | false\nFun | # | cowsay | cow says things | cowsay legend | sudo apt install -y cowsay | f0c8 | yellow | true\nFun | z | figlet | big ASCII text | figlet LEGEND | sudo apt install -y figlet | f031 | orange | true\nChat | h | WeeChat | IRC client | weechat | sudo apt install -y weechat | f086 | cyan | false\nChat | 9 | irssi | IRC client | irssi | sudo apt install -y irssi | f086 | white | false\nProductivity | m | Focus Timer | pomodoro timer, made for Legend Hub | ~/.local/bin/legend-focus | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-focus -o ~/.local/bin/legend-focus && chmod +x ~/.local/bin/legend-focus | f017 | red | false | legend\nProductivity | n | Typing Test | how fast are your fingers, made for Legend Hub | ~/.local/bin/legend-typing | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-typing -o ~/.local/bin/legend-typing && chmod +x ~/.local/bin/legend-typing | f11c | cyan | false | legend\nProductivity | c | Quick Notes | tiny notes, made for Legend Hub | ~/.local/bin/legend-notes | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-notes -o ~/.local/bin/legend-notes && chmod +x ~/.local/bin/legend-notes | f249 | yellow | false | legend\nProductivity | 0 | Weather | Hounslow weather, made for Legend Hub | ~/.local/bin/legend-weather | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-weather -o ~/.local/bin/legend-weather && chmod +x ~/.local/bin/legend-weather | f0c2 | blue | false | legend\nFun | ; | tty-clock | big terminal clock | tty-clock | sudo apt install -y tty-clock | f017 | green | false\nFun | , | Asciiquarium | fish tank in your terminal | asciiquarium | sudo apt install -y asciiquarium | f0c2 | cyan | false\nFun | . | Nyan Cat | nyan nyan nyan | nyancat | sudo apt install -y nyancat | f005 | magenta | false\nProductivity | / | Calcurse | calendar and todo | calcurse | sudo apt install -y calcurse | f073 | orange | false\nProductivity | - | Taskwarrior | serious todo list | task | sudo apt install -y taskwarrior | f0ae | white | true\nDev | = | Tig | git history browser | tig | sudo apt install -y tig | f09b | green | false\nFiles | [ | Legend Images | real images in the terminal, made for Legend Hub | ~/.local/bin/legend-images | sudo apt install -y chafa && mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-images -o ~/.local/bin/legend-images && chmod +x ~/.local/bin/legend-images | f03e | magenta | false | legend\n";
 
 fn badge_chip() -> String {
     format!("{} ★ MADE FOR LEGEND HUB {}", bg_code("yellow"), RESET)
@@ -1303,7 +1302,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
     if cfg.show_footer {
         let help = match state.screen {
             Screen::Home => format!(
-                "↑↓/jk move · Enter open · letter jumps · {} Store · {} reorder/keys · {} folders · ^T theme · ^L logo · ^N icons · {} update · {} search · ^G config · {} quit",
+                "↑↓/jk move · Enter open · letter jumps · ^{ } Store · ^{} reorder/keys · ^{} folders · ^Y theme · ^L logo · ^N icons · ^{} update · ^{} search · ^G config · ^{} quit",
                 cfg.store_key as char, cfg.edit_key as char, cfg.folders_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
             ),
             Screen::Folders => format!(
@@ -1313,11 +1312,11 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
                 "↑↓/jk choose · ←→/hl change colour or preset · Enter save · Esc/q cancel"
             ),
             Screen::Browser => format!(
-                "↑↓/jk scroll · {} address/search · 1-9 follow link · b back · {} open in Chrome · Tab Home · {} quit",
+                "↑↓/jk scroll · {} address/search · 1-9 follow link · b back · {} open in Chrome · Tab/q Home · ^{} quit",
                 cfg.browser_key as char, cfg.browser_external_key as char, cfg.quit_key as char
             ),
             Screen::Store => format!(
-                "←→/hl category · ↑↓/jk move · Enter install/open · {} update app · d remove from Home · x uninstall · {} refresh · {} search · Tab Home · {} quit",
+                "←→/hl category · ↑↓/jk move · Enter install/open · {} update app · d remove from Home · x uninstall · ^{} refresh · ^{} search · Tab/q Home · ^{} quit",
                 cfg.app_update_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
             ),
         };
@@ -1969,10 +1968,9 @@ fn uninstall_command(app: &StoreApp) -> Option<String> {
 /// shortcuts (quit/store/update/search/edit/folders/browser, j/k movement)
 /// or with an app already on Home. Catalog keys are only a suggestion.
 fn free_key(cfg: &Config, app: &StoreApp) -> u8 {
-    let reserved = [
-        cfg.quit_key, cfg.store_key, cfg.update_key, cfg.search_key,
-        cfg.edit_key, cfg.folders_key, cfg.browser_key, b'j', b'k',
-    ];
+    // Control bar is Ctrl+letter, so plain letters belong to apps.
+    // Only j/k movement is reserved.
+    let reserved = [b'j', b'k'];
     let taken: Vec<u8> = load_tools(cfg)
         .iter()
         .filter(|tool| tool.name != app.name)
@@ -2439,7 +2437,7 @@ fn main() {
                     state.assign_key = false;
                     if keys != b"\x1b" && n == 1 && keys[0] >= 0x21 && keys[0] < 0x7f {
                         let new_key = keys[0];
-                        let reserved = [cfg.quit_key, cfg.store_key, cfg.update_key, cfg.search_key, cfg.edit_key, cfg.folders_key, b'j', b'k'];
+                        let reserved = [b'j', b'k'];
                         if reserved.contains(&new_key) {
                             state.status = format!("'{}' is reserved, pick another key", new_key as char);
                         } else if state.sel < tools.len() {
@@ -2488,7 +2486,7 @@ fn main() {
                         b"c" => state.assign_key = true,
                         _ => {}
                     }
-                } else if keys == [cfg.edit_key] {
+                } else if keys == [cfg.edit_key & 0x1f] {
                     state.edit_mode = true;
                     state.search = None;
                     state.status = "Edit mode: [ ] move, c change key".into();
@@ -2502,16 +2500,16 @@ fn main() {
                     if visible_len > 0 {
                         state.sel = (state.sel + 1) % visible_len;
                     }
-                } else if keys == [cfg.quit_key] || keys == b"\x03" {
+                } else if keys == [cfg.quit_key & 0x1f] || keys == b"\x03" {
                     break;
-                } else if keys == b"\t" || keys == [cfg.store_key] {
+                } else if keys == b"\t" || keys == [cfg.store_key & 0x1f] {
                     state.screen = Screen::Store;
                     state.store_sel = 0;
                     if cfg.update_store_on_open {
                         state.status = refresh_repo(&cfg, &mut stdout, &mut stdin);
                         apps = load_catalog();
                     }
-                } else if keys == [cfg.update_key] {
+                } else if keys == [cfg.update_key & 0x1f] {
                     state.status = refresh_repo(&cfg, &mut stdout, &mut stdin);
                     apps = load_catalog();
                     if let Some(v) = repo_version() {
@@ -2522,7 +2520,7 @@ fn main() {
                             state.status = format!("Catalog updated ✓ hub is up to date (v{})", VERSION);
                         }
                     }
-                } else if keys == [cfg.search_key] {
+                } else if keys == [cfg.search_key & 0x1f] {
                     state.search = Some(String::new());
                     state.sel = 0;
                 } else if keys == b"\x05" {
@@ -2563,12 +2561,12 @@ fn main() {
                     };
                     save_config_values(&[("icon_mode", &cfg.icon_mode.clone())]);
                     state.status = format!("Icons: {} ✓", cfg.icon_mode);
-                } else if keys == b"\x14" {
-                    // Ctrl+T: theme menu with live preview.
+                } else if keys == b"\x19" {
+                    // Ctrl+Y: theme menu with live preview.
                     state.theme_backup = Some(cfg.clone());
                     state.theme_row = THEMES.iter().position(|t| *t == cfg.theme).unwrap_or(THEMES.len());
                     state.screen = Screen::Theme;
-                } else if keys == [cfg.folders_key] {
+                } else if keys == [cfg.folders_key & 0x1f] {
                     state.screen = Screen::Folders;
                     state.folder_sel = 0;
                 } else if keys == b"\r" || keys == b"\n" {
@@ -2625,14 +2623,14 @@ fn main() {
                     }
                 } else if keys == b"\x03" {
                     break;
-                } else if keys == b"\t" || keys == [cfg.store_key] || keys == b"\x1b" || keys == [cfg.quit_key] {
+                } else if keys == b"\t" || keys == [cfg.store_key & 0x1f] || keys == b"\x1b" || keys == [cfg.quit_key & 0x1f] {
                     // q in the Store goes Home — it must not close the whole hub.
                     state.screen = Screen::Home;
-                } else if keys == [cfg.update_key] {
+                } else if keys == [cfg.update_key & 0x1f] {
                     state.status = refresh_repo(&cfg, &mut stdout, &mut stdin);
                     apps = load_catalog();
                     state.store_sel = 0;
-                } else if keys == [cfg.search_key] {
+                } else if keys == [cfg.search_key & 0x1f] {
                     state.search = Some(String::new());
                     state.store_sel = 0;
                 } else if keys == b"\x05" {
@@ -2714,7 +2712,7 @@ fn main() {
                     state.browser_scroll = state.browser_lines.len().saturating_sub(1);
                 } else if keys == b"\x03" {
                     break;
-                } else if keys == b"\t" || keys == b"\x1b" || keys == [cfg.quit_key] {
+                } else if keys == b"\t" || keys == b"\x1b" || keys == [cfg.quit_key & 0x1f] {
                     // q in the Browser goes Home too.
                     state.screen = Screen::Home;
                 } else if keys == [cfg.browser_key] {
@@ -2769,7 +2767,7 @@ fn main() {
                     state.theme_row = (state.theme_row + total - 1) % total;
                 } else if keys == b"\x1b[B" || keys == b"j" {
                     state.theme_row = (state.theme_row + 1) % total;
-                } else if keys == b"\x1b" || keys == [cfg.quit_key] {
+                } else if keys == b"\x1b" || keys == [cfg.quit_key & 0x1f] {
                     if let Some(backup) = state.theme_backup.take() {
                         cfg = backup;
                     }
