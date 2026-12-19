@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.9.0";
+const VERSION: &str = "2.9.1";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -1675,7 +1675,9 @@ fn leave_screen(stdout: &mut io::Stdout) {
 
 fn run_cooked(stdout: &mut io::Stdout, cmd: &str, args: &[String], pause: bool) -> String {
     leave_screen(stdout);
-    let status = Command::new(cmd).args(args).status();
+    let expanded = expand_home(cmd);
+    let expanded_args: Vec<String> = args.iter().map(|a| expand_home(a).display().to_string()).collect();
+    let status = Command::new(&expanded).args(&expanded_args).status();
     let msg = match status {
         Ok(_) => String::new(),
         Err(e) => format!("could not start {}: {}", cmd, e),
