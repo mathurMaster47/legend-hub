@@ -23,7 +23,7 @@ fn install_escape_handler() {
     unsafe { signal(10, escape_handler as usize); } // SIGUSR1
 }
 
-const VERSION: &str = "3.1.0";
+const VERSION: &str = "3.1.1";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -1741,7 +1741,7 @@ fn run_with_progress(
             Err(_) => break child.wait().unwrap_or_else(|_| std::process::exit(1)),
         }
     };
-    stty(&["raw", "-echo", "min", "0", "time", "10"]);
+    stty(&["raw", "-echo", "-ixon", "min", "0", "time", "10"]);
     status
 }
 
@@ -2031,7 +2031,7 @@ fn fetch_page(cfg: &Config, stdout: &mut io::Stdout, input: &str) -> (String, Ve
 // ---------- Actions ----------
 
 fn enter_screen(stdout: &mut io::Stdout) {
-    stty(&["raw", "-echo", "min", "0", "time", "10"]);
+    stty(&["raw", "-echo", "-ixon", "min", "0", "time", "10"]);
     let _ = write!(stdout, "\x1b[?1049h\x1b[?25l\x1b[2J");
     let _ = stdout.flush();
 }
@@ -2573,7 +2573,7 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
         let _ = write!(stdout, "{}", with_background(cfg, format!("\x1b[H{}", lines.join("\r\n"))));
         let _ = stdout.flush();
     }
-    stty(&["raw", "-echo", "min", "0", "time", "10"]); // back to 1s ticks
+    stty(&["raw", "-echo", "-ixon", "min", "0", "time", "10"]); // back to 1s ticks
 
     if cancelled {
         format!("{} {} stopped — nothing was added to Home · mini-game score {}", app.name, verb.to_lowercase(), score)
@@ -2702,6 +2702,11 @@ fn main() {
             continue;
         }
         let keys = &buf[..n];
+
+        // Ctrl+Q / Ctrl+C always quit, whatever screen or mode we're in.
+        if keys == [cfg.quit_key & 0x1f] || keys == b"\x03" {
+            break;
+        }
 
         // Confirmation prompt eats the next key.
         if state.confirm.is_some() {
