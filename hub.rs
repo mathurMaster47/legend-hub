@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
-const VERSION: &str = "2.8.0";
+const VERSION: &str = "2.9.0";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -458,6 +458,7 @@ struct Tool {
     cmd: String,
     args: Vec<String>,
     pause: bool,
+    badge: bool, // made for Legend Hub
 }
 
 fn tool(key: u8, icon: char, colour: &str, name: &str, desc: &str, cmd: &str, args: &[&str], pause: bool) -> Tool {
@@ -470,6 +471,7 @@ fn tool(key: u8, icon: char, colour: &str, name: &str, desc: &str, cmd: &str, ar
         cmd: cmd.into(),
         args: args.iter().map(|a| a.to_string()).collect(),
         pause,
+        badge: false,
     }
 }
 
@@ -514,6 +516,7 @@ fn load_custom(tools: &mut Vec<Tool>) {
             .unwrap_or('\u{f013}');
         let colour = parts.get(5).map(|s| s.to_string()).unwrap_or_else(|| palette[n % palette.len()].into());
         let pause = parts.get(6).map(|s| parse_bool(s, false)).unwrap_or(false);
+        let badge = parts.get(7).map(|s| *s == "legend").unwrap_or(false);
         n += 1;
         let entry = Tool {
             key: parts[0].as_bytes()[0],
@@ -524,6 +527,7 @@ fn load_custom(tools: &mut Vec<Tool>) {
             cmd: cmd.into(),
             args: cmd_parts.map(|a| a.to_string()).collect(),
             pause,
+            badge,
         };
         if let Some(existing) = tools.iter_mut().find(|t| t.key == entry.key) {
             *existing = entry;
@@ -620,6 +624,7 @@ struct StoreApp {
     icon: char,
     colour: String,
     pause: bool,
+    badge: bool, // made for Legend Hub
 }
 
 impl StoreApp {
@@ -632,7 +637,11 @@ impl StoreApp {
 }
 
 // Seed catalog used until the repo is cloned; the repo copy then wins.
-const SEED_CATALOG: &str = "Games | 1 | nsnake | snake in the terminal | nsnake | sudo apt install -y nsnake | f11b | green | false\nGames | 2 | Bastet | tetris, but evil | bastet | sudo apt install -y bastet | f11b | magenta | false\nGames | 3 | Greed | eat numbers, don't trap yourself | greed | sudo apt install -y greed | f11b | yellow | false\nGames | 4 | Moon Buggy | jump the craters | moon-buggy | sudo apt install -y moon-buggy | f135 | cyan | false\nGames | 5 | Pacman | console pacman | pacman4console | sudo apt install -y pacman4console | f11b | yellow | false\nGames | 6 | Nudoku | sudoku | nudoku | sudo apt install -y nudoku | f11b | white | false\nGames | 7 | Vitetris | clean tetris | vitetris | sudo apt install -y vitetris | f11b | red | false\nFiles | f | fzf | fuzzy finder for everything | fzf | sudo apt install -y fzf | f002 | cyan | false\nFiles | d | ncdu | find what ate your disk | ncdu | sudo apt install -y ncdu | f07b | orange | false\nFiles | l | lf | fast file manager | lf | sudo apt install -y lf | f07b | green | false\nFiles | e | tree | folder tree view | tree | sudo apt install -y tree | f07b | white | true\nInternet | w | Newsboat | RSS reader | newsboat | sudo apt install -y newsboat | f09e | orange | false\nInternet | b | w3m | web browser in terminal | w3m | sudo apt install -y w3m | f268 | cyan | false\nInternet | y | Browsh | real Firefox browser in terminal, JS+images | browsh | sudo apt install -y firefox-esr && curl -L -o /tmp/browsh.deb https://github.com/browsh-org/browsh/releases/download/v1.8.2/browsh_1.8.2_linux_amd64.deb && sudo apt install -y /tmp/browsh.deb | f268 | orange | false\nInternet | i | HTTPie | friendly HTTP client | http | sudo apt install -y httpie | f0c2 | green | true\nMusic | a | cmus | music player | cmus | sudo apt install -y cmus | f001 | green | false\nMusic | v | mpv | play anything | mpv | sudo apt install -y mpv | f04b | magenta | false\nMusic | g | cava | audio visualiser | cava | sudo apt install -y cava | f001 | cyan | false\nSystem | j | btop | beautiful system monitor | btop | sudo apt install -y btop | f201 | magenta | false\nSystem | k | htop | classic system monitor | htop | sudo apt install -y htop | f201 | green | false\nSystem | p | fastfetch | system info, fast | fastfetch | sudo apt install -y fastfetch | f17c | cyan | true\nDev | r | lazygit | git UI | lazygit | sudo apt install -y lazygit | f09b | orange | false\nDev | s | jq | JSON wrangler | jq | sudo apt install -y jq | f121 | yellow | true\nDev | t | micro | modern editor | micro | sudo apt install -y micro | f044 | cyan | false\nDev | u | helix | modal editor | hx | sudo apt install -y helix | f044 | magenta | false\nFun | x | cmatrix | matrix rain | cmatrix | sudo apt install -y cmatrix | f120 | green | false\nFun | 8 | sl | steam train typo joke | sl | sudo apt install -y sl | f238 | white | false\nFun | o | cowsay | cow says things | cowsay legend | sudo apt install -y cowsay | f0c8 | yellow | true\nFun | z | figlet | big ASCII text | figlet LEGEND | sudo apt install -y figlet | f031 | orange | true\nChat | h | WeeChat | IRC client | weechat | sudo apt install -y weechat | f086 | cyan | false\nChat | 9 | irssi | IRC client | irssi | sudo apt install -y irssi | f086 | white | false\nProductivity | m | Focus Timer | pomodoro timer, made for Legend Hub | ~/.local/bin/legend-focus | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-focus -o ~/.local/bin/legend-focus && chmod +x ~/.local/bin/legend-focus | f017 | red | false\nProductivity | n | Typing Test | how fast are your fingers, made for Legend Hub | ~/.local/bin/legend-typing | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-typing -o ~/.local/bin/legend-typing && chmod +x ~/.local/bin/legend-typing | f11c | cyan | false\nProductivity | c | Quick Notes | tiny notes, made for Legend Hub | ~/.local/bin/legend-notes | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-notes -o ~/.local/bin/legend-notes && chmod +x ~/.local/bin/legend-notes | f249 | yellow | false\nProductivity | 0 | Weather | Hounslow weather, made for Legend Hub | ~/.local/bin/legend-weather | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-weather -o ~/.local/bin/legend-weather && chmod +x ~/.local/bin/legend-weather | f0c2 | blue | false\nFun | ; | tty-clock | big terminal clock | tty-clock | sudo apt install -y tty-clock | f017 | green | false\nFun | , | Asciiquarium | fish tank in your terminal | asciiquarium | sudo apt install -y asciiquarium | f0c2 | cyan | false\nFun | . | Nyan Cat | nyan nyan nyan | nyancat | sudo apt install -y nyancat | f005 | magenta | false\nProductivity | / | Calcurse | calendar and todo | calcurse | sudo apt install -y calcurse | f073 | orange | false\nProductivity | - | Taskwarrior | serious todo list | task | sudo apt install -y taskwarrior | f0ae | white | true\nDev | = | Tig | git history browser | tig | sudo apt install -y tig | f09b | green | false\n";
+const SEED_CATALOG: &str = "Games | 1 | nsnake | snake in the terminal | nsnake | sudo apt install -y nsnake | f11b | green | false\nGames | 2 | Bastet | tetris, but evil | bastet | sudo apt install -y bastet | f11b | magenta | false\nGames | 3 | Greed | eat numbers, don't trap yourself | greed | sudo apt install -y greed | f11b | yellow | false\nGames | 4 | Moon Buggy | jump the craters | moon-buggy | sudo apt install -y moon-buggy | f135 | cyan | false\nGames | 5 | Pacman | console pacman | pacman4console | sudo apt install -y pacman4console | f11b | yellow | false\nGames | 6 | Nudoku | sudoku | nudoku | sudo apt install -y nudoku | f11b | white | false\nGames | 7 | Vitetris | clean tetris | vitetris | sudo apt install -y vitetris | f11b | red | false\nFiles | f | fzf | fuzzy finder for everything | fzf | sudo apt install -y fzf | f002 | cyan | false\nFiles | d | ncdu | find what ate your disk | ncdu | sudo apt install -y ncdu | f07b | orange | false\nFiles | l | lf | fast file manager | lf | sudo apt install -y lf | f07b | green | false\nFiles | e | tree | folder tree view | tree | sudo apt install -y tree | f07b | white | true\nInternet | w | Newsboat | RSS reader | newsboat | sudo apt install -y newsboat | f09e | orange | false\nInternet | b | w3m | web browser in terminal | w3m | sudo apt install -y w3m | f268 | cyan | false\nInternet | y | Browsh | real Firefox browser in terminal, JS+images | browsh | sudo apt install -y firefox-esr && curl -L -o /tmp/browsh.deb https://github.com/browsh-org/browsh/releases/download/v1.8.2/browsh_1.8.2_linux_amd64.deb && sudo apt install -y /tmp/browsh.deb | f268 | orange | false\nInternet | i | HTTPie | friendly HTTP client | http | sudo apt install -y httpie | f0c2 | green | true\nMusic | a | cmus | music player | cmus | sudo apt install -y cmus | f001 | green | false\nMusic | v | mpv | play anything | mpv | sudo apt install -y mpv | f04b | magenta | false\nMusic | g | cava | audio visualiser | cava | sudo apt install -y cava | f001 | cyan | false\nSystem | j | btop | beautiful system monitor | btop | sudo apt install -y btop | f201 | magenta | false\nSystem | k | htop | classic system monitor | htop | sudo apt install -y htop | f201 | green | false\nSystem | p | fastfetch | system info, fast | fastfetch | sudo apt install -y fastfetch | f17c | cyan | true\nDev | r | lazygit | git UI | lazygit | sudo apt install -y lazygit | f09b | orange | false\nDev | s | jq | JSON wrangler | jq | sudo apt install -y jq | f121 | yellow | true\nDev | t | micro | modern editor | micro | sudo apt install -y micro | f044 | cyan | false\nDev | u | helix | modal editor | hx | sudo apt install -y helix | f044 | magenta | false\nFun | x | cmatrix | matrix rain | cmatrix | sudo apt install -y cmatrix | f120 | green | false\nFun | 8 | sl | steam train typo joke | sl | sudo apt install -y sl | f238 | white | false\nFun | o | cowsay | cow says things | cowsay legend | sudo apt install -y cowsay | f0c8 | yellow | true\nFun | z | figlet | big ASCII text | figlet LEGEND | sudo apt install -y figlet | f031 | orange | true\nChat | h | WeeChat | IRC client | weechat | sudo apt install -y weechat | f086 | cyan | false\nChat | 9 | irssi | IRC client | irssi | sudo apt install -y irssi | f086 | white | false\nProductivity | m | Focus Timer | pomodoro timer, made for Legend Hub | ~/.local/bin/legend-focus | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-focus -o ~/.local/bin/legend-focus && chmod +x ~/.local/bin/legend-focus | f017 | red | false | legend\nProductivity | n | Typing Test | how fast are your fingers, made for Legend Hub | ~/.local/bin/legend-typing | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-typing -o ~/.local/bin/legend-typing && chmod +x ~/.local/bin/legend-typing | f11c | cyan | false | legend\nProductivity | c | Quick Notes | tiny notes, made for Legend Hub | ~/.local/bin/legend-notes | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-notes -o ~/.local/bin/legend-notes && chmod +x ~/.local/bin/legend-notes | f249 | yellow | false | legend\nProductivity | 0 | Weather | Hounslow weather, made for Legend Hub | ~/.local/bin/legend-weather | mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/mathurMaster47/legend-hub/main/apps/legend-weather -o ~/.local/bin/legend-weather && chmod +x ~/.local/bin/legend-weather | f0c2 | blue | false | legend\nFun | ; | tty-clock | big terminal clock | tty-clock | sudo apt install -y tty-clock | f017 | green | false\nFun | , | Asciiquarium | fish tank in your terminal | asciiquarium | sudo apt install -y asciiquarium | f0c2 | cyan | false\nFun | . | Nyan Cat | nyan nyan nyan | nyancat | sudo apt install -y nyancat | f005 | magenta | false\nProductivity | / | Calcurse | calendar and todo | calcurse | sudo apt install -y calcurse | f073 | orange | false\nProductivity | - | Taskwarrior | serious todo list | task | sudo apt install -y taskwarrior | f0ae | white | true\nDev | = | Tig | git history browser | tig | sudo apt install -y tig | f09b | green | false\n";
+
+fn badge_chip() -> String {
+    format!("{} ★ MADE FOR LEGEND HUB {}", bg_code("yellow"), RESET)
+}
 
 fn parse_catalog(text: &str) -> Vec<StoreApp> {
     let mut out = Vec::new();
@@ -655,6 +664,7 @@ fn parse_catalog(text: &str) -> Vec<StoreApp> {
             icon: p.get(6).and_then(|h| u32::from_str_radix(h.trim_start_matches("0x"), 16).ok()).and_then(char::from_u32).unwrap_or('\u{f013}'),
             colour: p.get(7).map(|s| s.to_string()).unwrap_or_else(|| "white".into()),
             pause: p.get(8).map(|s| parse_bool(s, false)).unwrap_or(false),
+            badge: p.get(9).map(|s| *s == "legend").unwrap_or(false),
         });
     }
     out
@@ -1001,7 +1011,8 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
                 } else {
                     String::new()
                 };
-                let r = format!("{} [{}]  {}{:<12}{}", marker, t.key as char, icon, t.name, desc);
+                let badge = if t.badge { badge_chip() } else { String::new() };
+                let r = format!("{} [{}]  {}{:<12}{}{}", marker, t.key as char, icon, t.name, desc, badge);
                 if i == state.sel {
                     left.push(format!("{}{}{}", bg_code(&cfg.selected_colour), pad_to(r, list_w), RESET));
                 } else {
@@ -1111,7 +1122,8 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
                     String::new()
                 };
                 let desc = if cfg.show_descriptions { format!(" {}{}{}", DIM, a.desc, RESET) } else { String::new() };
-                let r = format!("{} [{}]  {}{:<14}{}{}", marker, a.key as char, icon, a.name, desc, badge);
+                let made = if a.badge { badge_chip() } else { String::new() };
+                let r = format!("{} [{}]  {}{:<14}{}{}{}", marker, a.key as char, icon, a.name, desc, badge, made);
                 if i == state.store_sel {
                     left.push(format!("{}{}{}", bg_code(&cfg.selected_colour), pad_to(r, list_w), RESET));
                 } else {
@@ -1121,6 +1133,9 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
             if let Some(a) = visible.get(state.store_sel) {
                 right_col.push(format!("{}{}{}{}", colour_code(&a.colour), BOLD, a.name, RESET));
                 right_col.push(format!("{}{}{}", DIM, a.category, RESET));
+                if a.badge {
+                    right_col.push(badge_chip());
+                }
                 right_col.push(String::new());
                 right_col.push(a.desc.clone());
                 right_col.push(String::new());
@@ -2064,8 +2079,9 @@ fn job_app(cfg: &Config, stdout: &mut io::Stdout, stdin: &mut io::Stdin, app: &S
         }
         let existing = fs::read_to_string(&path).unwrap_or_default();
         let line = format!(
-            "{} | {} | {} | {} | {:x} | {} | {}",
-            app.key as char, app.name, app.desc, app.run, app.icon as u32, app.colour, app.pause
+            "{} | {} | {} | {} | {:x} | {} | {}{}",
+            app.key as char, app.name, app.desc, app.run, app.icon as u32, app.colour, app.pause,
+            if app.badge { " | legend" } else { "" }
         );
         if !existing.lines().any(|l| l.trim() == line) {
             let mut text = existing;
