@@ -23,7 +23,7 @@ fn install_escape_handler() {
     unsafe { signal(10, escape_handler as usize); } // SIGUSR1
 }
 
-const VERSION: &str = "3.0.8";
+const VERSION: &str = "3.0.9";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -1557,7 +1557,7 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
     if cfg.show_footer {
         let help = match state.screen {
             Screen::Home => format!(
-                "↑↓/jk move · Enter open · letter jumps · ^X/Del remove · ^B H escape app · ^{ } Store · ^{} reorder/keys · ^{} folders · ^Y theme · ^L logo · ^N icons · ^{} update · ^{} search · ^G config · ^{} quit",
+                "↑↓/jk move · Enter open · letter jumps · Backspace remove · ^B H escape app · ^{ } Store · ^{} reorder/keys · ^{} folders · ^Y theme · ^L logo · ^N icons · ^{} update · ^{} search · ^G config · ^{} quit",
                 cfg.store_key as char, cfg.edit_key as char, cfg.folders_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
             ),
             Screen::Folders => format!(
@@ -2927,7 +2927,7 @@ fn main() {
                     if visible_len > 0 {
                         state.sel = (state.sel + 1) % visible_len;
                     }
-                } else if keys == b"\x18" || keys == b"\x1b[3~" {
+                } else if keys == b"\x18" || keys == b"\x1b[3~" || keys == b"\x7f" || keys == b"\x08" {
                     // Ctrl+X remove selected app from Home (not uninstall)
                     let visible = filtered_tools(&tools, &effective_search);
                     if let Some(tool) = visible.get(state.sel) {
