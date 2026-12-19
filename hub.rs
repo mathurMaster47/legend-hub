@@ -23,7 +23,7 @@ fn install_escape_handler() {
     unsafe { signal(10, escape_handler as usize); } // SIGUSR1
 }
 
-const VERSION: &str = "3.0.9";
+const VERSION: &str = "3.1.0";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -1167,6 +1167,44 @@ fn folder_entries() -> Vec<PathBuf> {
     out
 }
 
+fn footer_help(cfg: &Config, state: &State) -> String {
+    match state.screen {
+        Screen::Home => format!(
+            "↑↓/jk move · Enter open · letter jumps · Backspace remove · ^B H escape app · ^{} Store · ^{} reorder/keys · ^{} folders · ^Y theme · ^L logo · ^N icons · ^{} update · ^{} search · ^G config · ^E apps · ^D developer · ^{} quit",
+            cfg.store_key as char, cfg.edit_key as char, cfg.folders_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
+        ),
+        Screen::Folders => "↑↓/jk move · Enter open folder · Space use this folder · i type path · ~ home · q/Esc Home".into(),
+        Screen::Theme => "↑↓/jk choose · ←→/hl change colour or preset · Enter save · Esc/q cancel".into(),
+        Screen::Developer => "q/Esc Home · fork the repo and open a pull request to add your app".into(),
+        Screen::Browser => format!(
+            "↑↓/jk scroll · {} address/search · 1-9 follow link · b back · {} open in Chrome · Tab/q Home · ^{} quit",
+            cfg.browser_key as char, cfg.browser_external_key as char, cfg.quit_key as char
+        ),
+        Screen::Store => format!(
+            "←→/hl category · ↑↓/jk move · Enter install/open · a add to Home · {} update app · d remove from Home · x delete/uninstall · ^{} refresh · ^{} search · Tab/q Home · ^{} quit",
+            cfg.app_update_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
+        ),
+    }
+}
+
+fn wrap_help(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(20);
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for part in text.split(" · ") {
+        let cand = if cur.is_empty() { part.to_string() } else { format!("{} · {}", cur, part) };
+        if cand.chars().count() > width && !cur.is_empty() {
+            lines.push(cur);
+            cur = part.to_string();
+        } else {
+            cur = cand;
+        }
+    }
+    if !cur.is_empty() { lines.push(cur); }
+    if lines.is_empty() { lines.push(String::new()); }
+    lines
+}
+
 fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: &str, date: &str) -> String {
     let (rows, cols) = term_size();
     let b = borders(&cfg.border_style);
@@ -1218,7 +1256,8 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
     lines.push(row(format!("{}{}{}", DIM, truncate(&sub, inner), RESET)));
     lines.push(border_line(b.ml, b.mr));
 
-    let footer_rows = 3; // separator + status row + shortcuts row, always reserved
+    let help_lines = if cfg.show_footer { wrap_help(&footer_help(cfg, state), inner.saturating_sub(cfg.padding * 2)) } else { Vec::new() };
+    let footer_rows = 2 + help_lines.len(); // separator + status row + wrapped shortcuts
     let body_rows = rows.saturating_sub(lines.len() + footer_rows + 1).max(3);
     let list_w = if cfg.show_details && cols >= 76 {
         (inner * cfg.list_width_percent / 100).max(30)
@@ -1555,28 +1594,9 @@ fn render(cfg: &Config, tools: &[Tool], apps: &[StoreApp], state: &State, time: 
         lines.push(row(String::new()));
     }
     if cfg.show_footer {
-        let help = match state.screen {
-            Screen::Home => format!(
-                "↑↓/jk move · Enter open · letter jumps · Backspace remove · ^B H escape app · ^{ } Store · ^{} reorder/keys · ^{} folders · ^Y theme · ^L logo · ^N icons · ^{} update · ^{} search · ^G config · ^{} quit",
-                cfg.store_key as char, cfg.edit_key as char, cfg.folders_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
-            ),
-            Screen::Folders => format!(
-                "↑↓/jk move · Enter open folder · Space use this folder · i type path · ~ home · q/Esc Home"
-            ),
-            Screen::Theme => format!(
-                "↑↓/jk choose · ←→/hl change colour or preset · Enter save · Esc/q cancel"
-            ),
-            Screen::Developer => format!("q/Esc Home · fork the repo and open a pull request to add your app"),
-            Screen::Browser => format!(
-                "↑↓/jk scroll · {} address/search · 1-9 follow link · b back · {} open in Chrome · Tab/q Home · ^{} quit",
-                cfg.browser_key as char, cfg.browser_external_key as char, cfg.quit_key as char
-            ),
-            Screen::Store => format!(
-                "←→/hl category · ↑↓/jk move · Enter install/open · a add to Home · {} update app · d remove from Home · x delete/uninstall · ^{} refresh · ^{} search · Tab/q Home · ^{} quit",
-                cfg.app_update_key as char, cfg.update_key as char, cfg.search_key as char, cfg.quit_key as char
-            ),
-        };
-        lines.push(row(format!("{}{}{}{}", pad, DIM, truncate(&help, inner.saturating_sub(cfg.padding * 2)), RESET)));
+        for hl in &help_lines {
+            lines.push(row(format!("{}{}{}{}", pad, DIM, hl, RESET)));
+        }
     }
     lines.push(border_line(b.bl, b.br));
 
