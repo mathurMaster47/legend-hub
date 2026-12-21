@@ -23,7 +23,7 @@ fn install_escape_handler() {
     unsafe { signal(10, escape_handler as usize); } // SIGUSR1
 }
 
-const VERSION: &str = "3.1.3";
+const VERSION: &str = "3.1.4";
 const RESET: &str = "\x1b[0m";
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -746,6 +746,9 @@ fn fix_key_clashes(cfg: &Config, tools: &mut Vec<Tool>) {
     let mut used: Vec<u8> = Vec::new();
     let mut changed = false;
     for tool in tools.iter_mut() {
+        if tool.cmd == "__exit" {
+            tool.key = b'q';
+        }
         let own_key = (tool.name == "Browser" && tool.key == cfg.browser_key) || tool.cmd == "__exit";
         if (!own_key && reserved.contains(&tool.key)) || used.contains(&tool.key) {
             for candidate in b"bdhilpvwxz0123456789;,.-=[]\\'`!@#$%^&*()_+{}|:<>?".iter() {
@@ -802,7 +805,7 @@ fn load_tools(cfg: &Config) -> Vec<Tool> {
     // Apps removed from Home with Ctrl+X stay removed.
     if let Ok(hidden) = fs::read_to_string(config_dir().join("hidden.conf")) {
         let names: Vec<String> = hidden.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
-        v.retain(|tool| !names.iter().any(|n| n == &tool.name));
+        v.retain(|tool| tool.cmd == "__exit" || !names.iter().any(|n| n == &tool.name));
     }
     apply_order_and_keys(&mut v);
     fix_key_clashes(cfg, &mut v);
@@ -2893,6 +2896,8 @@ fn main() {
                         let reserved = [b'j', b'k', b'q']; // q is Exit
                         if reserved.contains(&new_key) {
                             state.status = format!("'{}' is reserved, pick another key", new_key as char);
+                        } else if state.sel < tools.len() && tools[state.sel].cmd == "__exit" {
+                            state.status = "Exit always stays on q".into();
                         } else if state.sel < tools.len() {
                             // Steal the key from whoever had it, so keys stay unique.
                             for other in tools.iter_mut() {
@@ -2907,7 +2912,7 @@ fn main() {
                     }
                 } else if state.edit_mode {
                     match keys {
-                        b"\x1b" | b"\r" | b"\n" => {
+                        b"\x1b" | b"\r" | b"\n" | b"e" | b"r" => {
                             state.edit_mode = false;
                             save_order_and_keys(&tools);
                             state.status = "Order and keys saved ✓".into();
@@ -2957,11 +2962,15 @@ fn main() {
                     // Ctrl+X remove selected app from Home (not uninstall)
                     let visible = filtered_tools(&tools, &effective_search);
                     if let Some(tool) = visible.get(state.sel) {
+                        if tool.cmd == "__exit" {
+                            state.status = "Exit stays put — q always gets you out".into();
+                        } else {
                         let name = tool.name.clone();
                         remove_from_home(&name);
                         tools = load_tools(&cfg);
                         state.sel = 0;
                         state.status = format!("Removed {} from Home — re-add it from the Store with a", name);
+                        }
                     }
                 } else if keys == [cfg.quit_key & 0x1f] || keys == b"\x03" {
                     break;
@@ -3093,7 +3102,7 @@ fn main() {
                     }
                 } else if keys == b"\x03" {
                     break;
-                } else if keys == b"\t" || keys == [cfg.store_key & 0x1f] || keys == b"\x1b" || keys == [cfg.quit_key & 0x1f] {
+                } else if keys == b"\t" || keys == b"q" || keys == [cfg.store_key & 0x1f] || keys == b"\x1b" {
                     // q in the Store goes Home — it must not close the whole hub.
                     state.screen = Screen::Home;
                 } else if keys == [cfg.update_key & 0x1f] {
@@ -3200,7 +3209,7 @@ fn main() {
                     state.browser_scroll = state.browser_lines.len().saturating_sub(1);
                 } else if keys == b"\x03" {
                     break;
-                } else if keys == b"\t" || keys == b"\x1b" || keys == [cfg.quit_key & 0x1f] {
+                } else if keys == b"\t" || keys == b"q" || keys == b"\x1b" {
                     // q in the Browser goes Home too.
                     state.screen = Screen::Home;
                 } else if keys == [cfg.browser_key] {
@@ -3255,7 +3264,7 @@ fn main() {
                     state.theme_row = (state.theme_row + total - 1) % total;
                 } else if keys == b"\x1b[B" || keys == b"j" {
                     state.theme_row = (state.theme_row + 1) % total;
-                } else if keys == b"\x1b" || keys == [cfg.quit_key & 0x1f] {
+                } else if keys == b"\x1b" || keys == b"q" {
                     if let Some(backup) = state.theme_backup.take() {
                         cfg = backup;
                     }
