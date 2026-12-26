@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+"""Legend Dice: dice roller + coin flip, made for Legend Hub."""
+import random
+print("\n  LEGEND DICE\n  d = roll a dice   c = flip a coin   q = quit\n")
+while True:
+    try: k = input("  > ").strip().lower()
+    except (EOFError, KeyboardInterrupt): break
+    if k == "q": break
+    elif k == "d": print(f"  You rolled: {random.randint(1,6)}")
+    elif k == "c": print(f"  Coin: {random.choice(['Heads','Tails'])}")
+    elif k: print("  Press d, c or q")

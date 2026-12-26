@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Legend Stopwatch, made for Legend Hub."""
+import time
+print("\n  LEGEND STOPWATCH\n  Enter = start/stop   q + Enter = quit\n")
+start = None
+while True:
+    try: k = input("  > ").strip().lower()
+    except (EOFError, KeyboardInterrupt): break
+    if k == "q": break
+    if start is None:
+        start = time.time(); print("  Started...")
+    else:
+        print(f"  Time: {time.time()-start:.2f} seconds"); start = None
